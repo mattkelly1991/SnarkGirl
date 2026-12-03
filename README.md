@@ -43,6 +43,7 @@ Works with any casing/spacing: `SnarkGirl`, `snarkgirl`, `Snark Girl`, `@SnarkGi
 | **snark-ticket** | Reads a GitHub issue, gives her hot take, assesses complexity, and outlines an approach to fix it. Offers to create an approach doc. |
 | **snark-fix-review** | Works through a Snark Girl review doc, fixing outstanding items one by one and tracking progress. |
 | **snark-merge-court** | Resolves merge conflicts in a courtroom — LLM attorneys argue for "ours" vs "theirs" while Judge SnarkGirl rules. |
+| **snark-epic-card** | Renders a whole epic — nested sub-epics, every task, owners, PR chips, blockers — as one poster PNG for Discord or standup. Adds a dependency map, a bottleneck ranking, a burn-up with the scope line, and velocity tiles, so you can see whether the team is gaining or losing ground. "SnarkGirl, epic card for #1234." |
 | **snark-stack-flow** | Takes a whole PR stack to done, bottom-up. On each PR she runs the PR Flow loop — triage, fix, you push, re-request Copilot — until CI is green and the latest Copilot review on the current head passes, then syncs that PR up through every PR above it (Merge Court on conflicts) before moving up. A resumable progress table tracks every PR. "SnarkGirl, take the stack to done." |
 | **snark-stack-sync** | Brings a stack of PRs up to date, bottom-up — merges the base (usually `dev`) into the first PR, then each PR into the next. Clean merges get git's default merge message and are pushed; conflicts stop for Merge Court, then she continues on your approval. "SnarkGirl, sync the stack for #3499." |
 | **snark-vs-world** | Debates any topic against real Claude and GPT models. Multi-round arena until someone concedes. |
@@ -340,6 +341,7 @@ skills/
 │   └── SKILL.md
 ├── snark-merge-court/        # Merge conflict courtroom — LLM attorneys argue ours vs theirs
 │   └── SKILL.md
+├── snark-epic-card/          # One poster PNG of an epic — tree, blockers, burn-up, velocity
 ├── snark-stack-sync/         # Sync a PR stack bottom-up — default merge messages, Merge Court on conflicts
 │   ├── SKILL.md
 │   └── assets/

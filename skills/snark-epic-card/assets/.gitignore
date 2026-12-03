@@ -1,0 +1,4 @@
+# Render artifacts and caches: the scripts write next to themselves.
+*.html
+*.json
+__pycache__/

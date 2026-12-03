@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.22.0] - 2026-12-02
+
+### Added
+
+- **Epic Card** (`snark-epic-card`) — renders a GitHub epic and its nested
+  sub-epics as one poster PNG: dependency map, bottleneck ranking, burn-up with the
+  scope line, velocity tiles, contributor load, and a panel per sub-epic with PR chips
+  and blockers. Repo defaults to the current directory; output goes to Downloads.
+- **Daily Card** (same skill, `assets/daily-card.py`) — one day's work as a poster:
+  what was found, PRs opened, everything closed, and a split between work that has a
+  pull request someone could read and work that is still only intent. The good, the
+  bad and the ugly come from a notes file and are never generated.
+
 ## [1.21.0] - 2026-11-24
 
 ### Added
