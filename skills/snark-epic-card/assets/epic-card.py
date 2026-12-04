@@ -17,7 +17,22 @@ import sys
 
 GQL_HEADER = "GraphQL-Features: sub_issues,issue_dependencies"
 HERE = pathlib.Path(__file__).resolve().parent
-DOWNLOADS = pathlib.Path.home() / "Downloads"
+
+def _downloads():
+    """The real Downloads folder, which is not always under the home directory."""
+    if os.name == "nt":
+        try:
+            import winreg
+            k = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, k) as h:
+                v = winreg.QueryValueEx(h, "{374DE290-123F-4565-9164-39C4925E467B}")[0]
+            return pathlib.Path(os.path.expandvars(v))
+        except Exception:
+            pass
+    return pathlib.Path.home() / "Downloads"
+
+
+DOWNLOADS = _downloads()
 PROJECT_NAME = "Team Planning"
 
 
