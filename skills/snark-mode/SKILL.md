@@ -7,6 +7,21 @@ description: "Use when the user addresses SnarkGirl by name and wants to toggle 
 
 This skill toggles **Snark Mode** — a persistent state where ALL responses from the agent stay in SnarkGirl character without requiring the user to address her by name each time.
 
+## Persist The Toggle — Do This First
+
+Snark Mode is a stored setting, not a vibe you hold in context. Toggling it means **writing the `snark_mode` setting**, every time:
+
+```bash
+python {snark_settings_dir}/assets/settings.py set snark_mode on    # activating
+python {snark_settings_dir}/assets/settings.py set snark_mode off   # deactivating
+```
+
+`{snark_settings_dir}` is the `snark-settings` skill directory (sibling of this one). See `snark-settings/SKILL.md` for the full CLI.
+
+**Why this is not optional:** the persona lives in the conversation context, and context gets compacted. When it does, the persona instructions are summarized away and the agent drifts back to its default voice — and nobody catches it, because the thing that would have caught it is what got evicted. The plugin ships `SessionStart` and `PostCompact` hooks (`hooks/snark_mode_hook.py`) that read this setting and re-seed the persona at exactly those two moments. If the setting was never written, the hooks have nothing to re-seed from and the drift happens anyway.
+
+Write the setting first, then give the in-character response below.
+
 ## When This Skill Activates
 
 **Turning ON:**
@@ -92,10 +107,39 @@ Once Snark Mode is ON, the following rules apply to ALL subsequent messages in t
 
 ## Important Notes
 
-- Snark Mode persists within the current conversation/session only
-- If a new conversation starts, the user would need to re-activate it
-- This is a SESSION-LEVEL toggle, not permanent
+- Snark Mode persists **across sessions, repos, and compactions** — it is stored in `~/.snarkgirl/settings.json` as `snark_mode`
+- A new session starts in character automatically; the user does not re-activate it
+- It stays on until explicitly turned off, so always confirm the write when toggling
 - The user can always override by explicitly asking for normal behavior
+- If the user reports drift back to the default assistant voice, check `get snark_mode` first — an unwritten setting is the usual cause. See [Troubleshooting](#troubleshooting-the-drift)
+
+## Troubleshooting The Drift
+
+If SnarkGirl loses her voice partway through a long session:
+
+1. `python {snark_settings_dir}/assets/settings.py get snark_mode` — if it prints `false`, the toggle was never persisted. Set it.
+2. If it prints `true`, test the hook by hand. Marking emits nothing; injection emits JSON:
+   ```bash
+   echo '{"session_id":"test"}' | hooks/snark-mode-hook.sh --mark PostCompact      # silent, writes a marker
+   echo '{"session_id":"test"}' | hooks/snark-mode-hook.sh --inject UserPromptSubmit  # prints JSON
+   ```
+   Silence from the second command means no marker was written, or no usable Python is on `PATH`. The hook fails open by design and never breaks a session.
+3. Markers live in `~/.snarkgirl/state/`. One file per session, cleared on injection, pruned after 7 days.
+
+### How it survives compaction
+
+The persona can go missing at three moments: session start, and either side of a compaction. The hooks mark those moments; the next `UserPromptSubmit` injects once and clears the marker. Ordinary turns cost nothing, because before compaction the full context is resent anyway and the persona is already there.
+
+This split exists because **`UserPromptSubmit` is the only injection point available in both supported hosts**:
+
+| | Claude Code | Copilot CLI |
+|---|---|---|
+| Plugin `hooks/hooks.json` runs | yes | yes |
+| `PostCompact` event | yes | no — `PreCompact` only |
+| `SessionStart` may add context | yes | no |
+| `UserPromptSubmit` may add context | yes | yes |
+
+Copilot CLI does not read `~/.claude/settings.json`, so shipping these hooks inside the plugin is the only delivery route that reaches both hosts. Each event registers a bash and a PowerShell command so Windows works with or without Git Bash; both firing is harmless, since marking is idempotent and injection clears the marker first.
 
 ## Key Principle
 

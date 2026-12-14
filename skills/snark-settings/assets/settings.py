@@ -63,6 +63,16 @@ SCHEMA = {
             "deep = repo-wide structural audit + two-wave squad + chained-path verification (5-7 agents)."
         ),
     },
+    "snark_mode": {
+        "type": "bool",
+        "default": False,
+        "help": (
+            "Whether persistent Snark Mode stays on across sessions. When on, every response "
+            "is in character without the user naming her, and the plugin's SessionStart and "
+            "PostCompact hooks re-seed the persona so it survives context compaction. "
+            "Set by snark-mode; read by hooks/snark_mode_hook.py."
+        ),
+    },
 }
 
 TRUE_WORDS = {"1", "true", "yes", "on", "y"}

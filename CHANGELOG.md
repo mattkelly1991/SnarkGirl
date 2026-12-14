@@ -8,6 +8,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.23.0] - 2026-12-14
+
+### Added
+
+- **Snark Mode survives compaction** — SnarkGirl used to quietly drift back to a
+  default assistant voice during long sessions. The cause was context compaction:
+  the persona instructions live in context, compaction summarizes them away, and
+  nothing notices because the thing that would have noticed is what got evicted.
+  The plugin now ships hooks (`hooks/hooks.json`) that re-seed the persona at the
+  moments it can go missing.
+- **`snark_mode` setting** — persistent Snark Mode is now stored in
+  `~/.snarkgirl/settings.json` (`off` by default) instead of living only in the
+  conversation. `snark-mode` writes it; the hooks read it. Toggling it on once
+  means new sessions start in character with no re-activation.
+
+### How it works
+
+`SessionStart`, `PreCompact`, and `PostCompact` drop a marker file and emit
+nothing. The next `UserPromptSubmit` sees the marker, injects the reminder once,
+and clears it. Ordinary turns cost zero tokens, because before compaction the
+full context is resent anyway and the persona is already there.
+
+The split exists because `UserPromptSubmit` is the only injection point available
+in both supported hosts: Copilot CLI has no `PostCompact` event, and its
+`SessionStart` cannot add context. Copilot CLI also does not read
+`~/.claude/settings.json`, so shipping the hooks inside the plugin is the only
+delivery route that reaches both. Each event registers a bash and a PowerShell
+command, so Windows works with or without Git Bash; both firing is harmless,
+since marking is idempotent and injection clears the marker before emitting.
+Every failure path exits silently — a hook must never break a session.
+
+### Fixed
+
+- **Version metadata was out of sync across the five manifest files.** `1.22.0`
+  was applied only to `.claude-plugin/plugin.json` and never tagged, leaving
+  `package.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/plugin.json`,
+  and `.cursor-plugin/plugin.json` on `1.21.0`. Installs resolving through a
+  marketplace entry therefore still saw `1.21.0`. All five now read `1.23.0`.
+
+> **Note:** `1.22.0` was never tagged or released, so this release also delivers
+> the Epic Card and Daily Card work listed under `1.22.0` below.
+
 ## [1.22.0] - 2026-12-02
 
 ### Added
