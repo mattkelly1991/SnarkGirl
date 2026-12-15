@@ -29,12 +29,19 @@ From inside the target repo, that's all it needs — the repo defaults to whatev
 | --- | --- |
 | `--repo owner/name` | Target repo. Defaults to the current directory's repo |
 | `--out-dir PATH` | Where the run folder goes. Defaults to `~/Downloads` |
-| `--min-col N` | Minimum column width in CSS px (default 400). Raise it for fewer, wider columns |
+| `--min-col N` | Column width in CSS px (default 400). Raise it for fewer, wider columns |
+| `--aspect R` | Target width/height (default 1.78). A shape to aim at, not a limit — nothing is ever cropped to hit it |
+| `--width N` | Force the poster width in CSS px and let the height fall where it may |
 | `--dump` | Also write the fetched tree as JSON next to the script |
 | `--from-json FILE` | Render a previously dumped tree instead of refetching. Fast for layout tweaks |
 | `--no-open` | Don't open the output folder when done |
 
 Output lands in `<out-dir>/epic-<N>-<date>_<HHMMSS>/epic-<N>.png` and the folder opens on its own.
+
+**The poster has no fixed height.** It measures the content, picks the column count whose
+natural height lands nearest `--aspect`, and grows to whatever that needs. A big epic gets a
+big picture rather than a squeezed one, so the script never has to choose between dropping
+detail and clipping it.
 
 Requirements: `gh` authenticated, Python with `playwright` installed, and Microsoft Edge present (it launches `channel="msedge"`, so no browser download).
 
@@ -45,9 +52,31 @@ Requirements: `gh` authenticated, Python with `playwright` installed, and Micros
 - **Bottlenecks** — tasks ranked by how much they unblock, split into direct and downstream
 - **Where every task stands** — donut by status, plus progress per section
 - **Open work pipeline** — no branch → branch → PR open → in review → merged
-- **Burn-up** — done against total scope over time. The gap is the work still left
+- **Burn-up** — three bands over time: closed, handed off, and scope. See below
 - **Who has what** — assigned load per person, done/total
 - **One panel per sub-epic**, nested, each task showing its PR chips, blockers and assignees
+
+A panel with more tasks than fit in one column continues in the next one, under a
+`#NNNN Title — continued` header. Without that header the continuation reads as a handful of
+orphaned tasks belonging to nothing, which is the one way this poster can lie outright.
+
+### The three bands in the burn-up
+
+Done-versus-not hides the state that matters most to the person doing the work, so the burn-up
+draws three lines:
+
+- **scope** — every task that exists, by creation date. A rising scope line is the story
+- **off your desk** — a pull request exists for it and review has cleared it: approved, or
+  flagged as waiting on a human. Merged counts too, since the diff is already public
+- **done** — closed
+
+The amber band between done and off-your-desk is work you finished that nobody has closed yet.
+The band above it is everything with no reviewed PR behind it — not just untouched work, but
+also in progress, blocked, and PRs that review has not cleared. It is labelled
+"not yet reviewed" rather than "not started" for exactly that reason.
+
+The same rule drives the **In review** status, so the burn-up and the donut agree. That status
+used to key off a `needs review` label nobody sets, which is why it used to read zero.
 
 ## Reading It Honestly
 
@@ -56,6 +85,9 @@ This is the part that matters, and it is SnarkGirl's job, not the script's.
 - **A rising scope line with a flat done line is the story**, not a footnote. If the epic opened 25 issues and closed 7, say so. That usually means real deployment work is converting unknowns into tickets, which is healthy — but it still means the end date moved.
 - **Standalone issues do not appear.** The script walks the epic's sub-issue tree. Work filed deliberately outside the epic is invisible here, so mention it separately if it matters.
 - **A task showing a PR chip is not done.** "PR open" is its own status for a reason.
+- **Amber is not green.** Work off your desk is still open work. It is there so a day spent
+  clearing review queues doesn't read as a day with nothing to show, not so it can be counted
+  as finished.
 - **Don't editorialise the percentage upward.** If it reads worse than the day felt, that gap is information.
 
 ## The Daily Card
@@ -103,7 +135,7 @@ Name issue numbers. "Found a bug" is useless in three weeks; "#4826, a half-fini
 ## Things SnarkGirl Would Never Do
 
 - Rebuild this script from scratch because she couldn't find it — check `skills/snark-epic-card/assets/` first
-- Post the image without looking at it; clipping and overflow happen, and a sliver-thin poster is useless in Discord
+- Post the image without looking at it; a poster that renders is not a poster that reads
 - Round the percentage up, or quietly drop a blocked task to make a section look better
 - Commit or push the generated PNG into a repo
 - Write the good/bad/ugly from vibes, or leave the ugly list empty to keep a day looking tidy

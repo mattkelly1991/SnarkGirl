@@ -14,6 +14,8 @@ import pathlib
 import subprocess
 
 HERE = pathlib.Path(__file__).resolve().parent
+
+
 def _downloads():
     """The real Downloads folder, which is not always under the home directory."""
     if os.name == "nt":
