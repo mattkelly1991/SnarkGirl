@@ -8,6 +8,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.24.0] - 2026-12-15
+
+Epic Card, rebuilt against a live 94-task epic. Every item below came from
+rendering a real board and reading the result rather than trusting it.
+
+### Added
+
+- **The poster has no fixed height** — it was locked to 16:9, so its shape was
+  chosen before anything had been measured. It now measures the content, picks
+  the column count whose natural height lands nearest `--aspect` (new, default
+  `1.78`), and grows to whatever that needs. `--width` forces the width instead.
+  Nothing is ever cropped to hit a shape.
+- **Continuation headers on split panels** — a panel taller than one column
+  carried on in the next with no header, so whole columns of tasks read as
+  orphans belonging to nothing. Continuations are now labelled
+  `#NNNN Title — continued`.
+- **A three-state burn-up** — *not started*, *ready to review*, *completed*,
+  with the counts in the key above the chart instead of painted over the curves
+  they describe. Done-versus-not hid the state the author cares about most.
+- **A `ready to review` tile** in the banner.
+
+### Changed
+
+- **`In review` is now `Ready to review`**, and means the same thing everywhere:
+  burn-up band, donut, pipeline, status chips, PR chips and `daily-card.py`.
+- **`Progress by section` says what its bars measure.** Every section is drawn
+  against one shared scale, so bar length is section size, not progress — a
+  small section used to read as a stalled one.
+
+### Fixed
+
+- **A commented PR is a reviewed PR.** "Ready to review" demanded an approval,
+  so every open PR without one sat in `PR open` even though nothing was holding
+  it. GitHub's `COMMENTED` review state does not block a pull request — only
+  `CHANGES_REQUESTED` does — so a bot leaving notes was read as a bot holding
+  the work. On a repo where the bot comments on everything, that parks finished
+  PRs in the wrong column indefinitely. The test epic went from 17 ready / 17
+  `PR open` to 34 / 0.
+- **Handoff timestamps were dated to the wrong review.** `latestReviews` holds
+  one review per reviewer, so its earliest entry is the most recent round of
+  review, not the first, which drew the whole burn-up band as a cliff in the
+  last few days. `reviews(first: 1)` is chronological and gives the real figure.
+- **Panel continuations could not be detected.** Chromium reports a fragmented
+  multi-column layout as fitting perfectly, so the old `scrollWidth` check never
+  saw it. Layout is now measured per column and settled to a fixed point.
+- **`Progress by section` drew a status its key omitted** — dropped tasks
+  appeared in the bars with nothing on the poster explaining them.
+- **The completion ring sat next to a total it disagreed with**, reading
+  `20/92` beside a count of `94`. It now reads `20/92 live`, with the dropped
+  tasks called out in the structure line.
+- **The dependency map routed arrows across unrelated blocks of work.**
+
+### Note
+
+The burn-up's top band is named *not started* for the common case, but it also
+holds in-progress, blocked, and PRs that review has not cleared.
+
 ## [1.23.0] - 2026-12-14
 
 ### Added
