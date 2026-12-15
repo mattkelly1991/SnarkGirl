@@ -330,7 +330,7 @@ def classify(i):
 STATUS = {
 	# key: (icon, label, color, bucket, fine order)
 	"merged": ("🟣", "Merged, awaiting close", "#b083f0", 0, 0),
-	"review": ("👀", "In review", "#f2b84b", 0, 1),
+	"review": ("👀", "Ready to review", "#f2b84b", 0, 1),
 	"pr": ("🔀", "PR open", "#3fb950", 0, 2),
 	"progress": ("🔨", "In progress", "#4ea1ff", 0, 3),
 	"blocked": ("⛔", "Blocked", "#ff6b6b", 1, 4),
@@ -884,7 +884,7 @@ class Renderer:
 
 	def legend_body(self):
 		status_lg = "".join(f'<span class="lg"><span class="e">{v[0]}</span>{esc(v[1])}</span>' for v in STATUS.values())
-		work_lg = "".join(f'<span class="chip {c}">{t}</span>' for c, t in [("open", "PR open"), ("review", "needs review"), ("draft", "draft"), ("merged", "merged"), ("closed", "closed")])
+		work_lg = "".join(f'<span class="chip {c}">{t}</span>' for c, t in [("open", "PR open"), ("review", "ready to review"), ("draft", "draft"), ("merged", "merged"), ("closed", "closed")])
 		work_lg += ('<span class="chip branch"><span class="e">🌿</span>branch, no PR</span><span class="lg"><span class="chip none">∅</span>no branch yet</span>'
 			'<span class="lg"><span class="e">🛠️</span>WIP</span><span class="lg muted">(y/z) = PR y of a z-PR stack</span>')
 		dep_lg = ('<span class="dep by"><span class="e">⛔</span>waiting on <b>#N</b></span><span class="lg muted">blocker drawn elsewhere</span>'
@@ -950,10 +950,12 @@ class Renderer:
 		week = now - dt.timedelta(days=7)
 		pace = sum(t >= now - dt.timedelta(days=14) for t in closed) / 2
 		tiles = [(f"{round(100 * done / total) if total else 0}%", f"{done}/{total} done", "#3fb950"),
+			(f"{sum(l['status'] == 'review' for l in live)}", "ready to review", "#f2b84b"),
 			(f"+{sum(t >= week for t in closed)}", "closed in 7 days", "#22c3ee"),
 			(f"+{sum(t >= week for t in created)}", "new in 7 days", "#a78bfa"),
-			(f"{pace:g}/wk", "done, last 14 days", "#f2b84b")]
-		parts["tiles"] = '<div class="tiles">' + "".join(f'<div class="tile" style="--c:{c}"><b>{v}</b><span>{esc(t)}</span></div>' for v, t, c in tiles) + "</div>"
+			(f"{pace:g}/wk", "done, last 14 days", "#2dd4bf")]
+		parts["tiles"] = (f'<div class="tiles" style="grid-template-columns:repeat({len(tiles)},1fr)">'
+			+ "".join(f'<div class="tile" style="--c:{c}"><b>{v}</b><span>{esc(t)}</span></div>' for v, t, c in tiles) + "</div>")
 
 		# Burn-up: scope (tasks created) vs done over time.
 		if created:
@@ -981,14 +983,6 @@ class Renderer:
 			nd, nh, nt = len(closed), len(handed), len(live)
 			AMBER = "#f2b84b"
 
-			def band(lo, hi, label, colour):
-				"""Right-edge bracket calling out how many tasks sit between two curves."""
-				if hi - lo < 1 or abs(y(lo) - y(hi)) < 11:
-					return ""
-				return (f'<line x1="{x(t1):.1f}" x2="{x(t1):.1f}" y1="{y(lo):.1f}" y2="{y(hi):.1f}" stroke="{colour}" stroke-width="1.5" stroke-dasharray="2 2"/>'
-					f'<text x="{x(t1) - 5:.1f}" y="{(y(lo) + y(hi)) / 2 + 3:.1f}" text-anchor="end" class="ax gapl" fill="{colour}"'
-					f' stroke="#0b1129" stroke-width="3.5" paint-order="stroke">{hi - lo} {label}</text>')
-
 			svg = (f'<svg width="{W}" height="{H}"><defs>'
 				f'<linearGradient id="dg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3fb950" stop-opacity=".5"/><stop offset="1" stop-color="#3fb950" stop-opacity=".05"/></linearGradient>'
 				f'<linearGradient id="hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{AMBER}" stop-opacity=".38"/><stop offset="1" stop-color="{AMBER}" stop-opacity=".04"/></linearGradient>'
@@ -998,12 +992,13 @@ class Renderer:
 				f'<path d="{path(created)}" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="5 3"/>'
 				f'<path d="{path(handed)}" fill="none" stroke="{AMBER}" stroke-width="2"/>'
 				f'<path d="{path(closed)}" fill="none" stroke="#3fb950" stroke-width="2.2"/>'
-				f'{band(nh, nt, "not yet reviewed", "#ff6b6b")}{band(nd, nh, "off your desk", AMBER)}{xl}</svg>')
-			key = ('<div class="ckey"><span><i class="ln" style="--c:#a78bfa;border-top-style:dashed"></i>scope (tasks added)</span>'
-				f'<span><i class="ln" style="--c:{AMBER}"></i>off your desk</span>'
-				'<span><i class="ln" style="--c:#3fb950"></i>done</span></div>')
+				f'{xl}</svg>')
+			key = ('<div class="ckey">'
+				f'<span><i class="ln" style="--c:#a78bfa;border-top-style:dashed"></i><b>{nt - nh}</b> not started</span>'
+				f'<span><i class="ln" style="--c:{AMBER}"></i><b>{nh - nd}</b> ready to review</span>'
+				f'<span><i class="ln" style="--c:#3fb950"></i><b>{nd}</b> completed</span></div>')
 			parts["burnup"] = card("📈 Burn-up", key + svg,
-				"Amber has a reviewed PR behind it: finished by you, not yet closed. Above it is everything with no reviewed PR yet.")
+				"Ready to review means the PR is up and Copilot has signed off — it is waiting on a human.")
 
 		# Status donut.
 		c = counts_of(leaves)
@@ -1041,8 +1036,13 @@ class Renderer:
 			name = "Core" if s["node"] is None else f'<b>#{sid}</b> {esc(short(s["node"]["title"]))}'
 			pad = f'padding-left:{10 * s["depth"]}px' if s["depth"] else ""
 			srows.append(brow(f'<span class="bl wide" style="--ac:{self.accent_of[sid]};{pad}"><i></i><span>{name}</span></span>', per_sec[sid], scale, True))
-		skey = '<div class="ckey">' + "".join(f'<span><i class="sw" style="background:{cc[k]}"></i>{esc(STATUS[k][1].split(",")[0])}</span>' for k in order[:-1]) + "</div>"
-		parts["sections"] = card("🧩 Progress by section", skey + "".join(srows))
+		# Only key the statuses this epic actually has, and key every one it draws:
+		# dropped tasks are in the bars, so leaving them out left an unexplained segment.
+		present = {l["status"] for l in leaves}
+		skey = '<div class="ckey">' + "".join(f'<span><i class="sw" style="background:{cc[k]}"></i>{esc(STATUS[k][1].split(",")[0])}</span>'
+			for k in order if k in present) + "</div>"
+		parts["sections"] = card("🧩 Progress by section", skey + "".join(srows),
+			"Bar length is the section's size, not its progress. The count is done/total.")
 
 		people = {}
 		for l in leaves:
@@ -1068,7 +1068,7 @@ class Renderer:
 			else:
 				stage["branch" if l.get("branches") else "none"] += 1
 		cols_meta = [("none", "∅", "No branch", "#6f7aa0"), ("branch", "🌿", "Branch", "#2dd4bf"), ("pr", "🔀", "PR open", cc["pr"]),
-			("review", "👀", "In review", cc["review"]), ("merged", "🟣", "Merged", cc["merged"])]
+			("review", "👀", "Ready to review", cc["review"]), ("merged", "🟣", "Merged", cc["merged"])]
 		top = max(list(stage.values()) + [1])
 		cols = "".join(f'<div class="col" style="--c:{col}"><b>{stage[k]}</b><i style="height:{max(3, 70 * stage[k] / top):.0f}px"></i>'
 			f'<span><span class="e">{ic}</span>{lab}</span></div>' for k, ic, lab, col in cols_meta)
@@ -1263,6 +1263,7 @@ footer.mini .legend { margin-bottom: 5px; }
 .dn { fill: #fff; font: 700 22px 'Segoe UI'; }
 .ckey { display: flex; flex-wrap: wrap; gap: 2px 9px; font-size: 10px; color: #aeb8dc; margin: 0 0 6px; }
 .ckey > span { display: inline-flex; align-items: center; gap: 4px; }
+.ckey b { color: #e6ebff; font-size: 11px; }
 .ln { display: inline-block; width: 14px; border-top: 2px solid var(--c); }
 .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; }
 .donut { display: flex; align-items: center; gap: 10px; }

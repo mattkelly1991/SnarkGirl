@@ -65,18 +65,21 @@ orphaned tasks belonging to nothing, which is the one way this poster can lie ou
 Done-versus-not hides the state that matters most to the person doing the work, so the burn-up
 draws three lines:
 
-- **scope** — every task that exists, by creation date. A rising scope line is the story
-- **off your desk** — a pull request exists for it and review has cleared it: approved, or
-  flagged as waiting on a human. Merged counts too, since the diff is already public
-- **done** — closed
+- **not started** — no reviewed PR behind it yet
+- **ready to review** — a PR is up and Copilot has signed off, so it only needs a human.
+  Merged counts too, since the diff is already public
+- **completed** — closed
 
-The amber band between done and off-your-desk is work you finished that nobody has closed yet.
-The band above it is everything with no reviewed PR behind it — not just untouched work, but
-also in progress, blocked, and PRs that review has not cleared. It is labelled
-"not yet reviewed" rather than "not started" for exactly that reason.
+The counts live in the key above the chart, not drawn over the curves, and they add up to the
+epic's live task count.
 
-The same rule drives the **In review** status, so the burn-up and the donut agree. That status
-used to key off a `needs review` label nobody sets, which is why it used to read zero.
+**Ready to review** is one name used everywhere: the burn-up band, the donut, the pipeline, the
+status chips and the PR chips all mean the same thing by it, so the panels agree. It used to key
+off a `needs review` label nobody sets, which is why it used to read zero.
+
+One caveat worth saying out loud when you post it: the top band is named for the common case,
+but it also holds in-progress, blocked, and PRs that review has not cleared — not only untouched
+work.
 
 ## Reading It Honestly
 
@@ -85,9 +88,11 @@ This is the part that matters, and it is SnarkGirl's job, not the script's.
 - **A rising scope line with a flat done line is the story**, not a footnote. If the epic opened 25 issues and closed 7, say so. That usually means real deployment work is converting unknowns into tickets, which is healthy — but it still means the end date moved.
 - **Standalone issues do not appear.** The script walks the epic's sub-issue tree. Work filed deliberately outside the epic is invisible here, so mention it separately if it matters.
 - **A task showing a PR chip is not done.** "PR open" is its own status for a reason.
-- **Amber is not green.** Work off your desk is still open work. It is there so a day spent
+- **Ready to review is not done.** It is still open work. The band exists so a day spent
   clearing review queues doesn't read as a day with nothing to show, not so it can be counted
   as finished.
+- **Bar length in "Progress by section" is section size, not progress.** All the section bars
+  share one scale, so a short bar means a small section, not a stalled one.
 - **Don't editorialise the percentage upward.** If it reads worse than the day felt, that gap is information.
 
 ## The Daily Card
