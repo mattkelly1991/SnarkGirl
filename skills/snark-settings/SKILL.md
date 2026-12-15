@@ -24,6 +24,7 @@ The store is a tiny stdlib Python CLI in this skill's `assets/settings.py`. It k
 |---------|--------|---------|------------------|
 | `divergence` | `off` `low` `medium` `high` | `off` | How hard SnarkGirl diverges before converging on open-ended problems. Read by `snark-divergence`. See that skill for exactly what each level does. |
 | `trust_issues` | `quick` `standard` `deep` | `standard` | Default scan depth for `snark-trust-issues` (AppSec & trust-boundary QA). `quick` = fast diff/PR pass, `standard` = full trust-boundary map + squad + local receipts, `deep` = repo-wide two-wave audit + chained-path verification. |
+| `snark_mode` | `on` `off` | `off` | Whether persistent Snark Mode survives across sessions. Set by `snark-mode`. Read by the plugin's `SessionStart` and `PostCompact` hooks (`hooks/snark_mode_hook.py`), which re-seed the persona so it doesn't drift back to the default assistant voice after context compaction. |
 
 More settings get added by extending `SCHEMA` in `assets/settings.py` **and** this table. Keep them in sync.
 
