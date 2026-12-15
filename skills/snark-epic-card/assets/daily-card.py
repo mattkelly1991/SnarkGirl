@@ -14,6 +14,8 @@ import pathlib
 import subprocess
 
 HERE = pathlib.Path(__file__).resolve().parent
+
+
 def _downloads():
     """The real Downloads folder, which is not always under the home directory."""
     if os.name == "nt":
@@ -195,7 +197,7 @@ def main():
         rev = sum(counts.get(k, 0) for k in REVIEWABLE)
         ite = sum(counts.get(k, 0) for k in INTENT)
         tot = rev + ite or 1
-        names = {"done": "done", "merged": "merged", "review": "in review", "pr": "PR open",
+        names = {"done": "done", "merged": "merged", "review": "ready to review", "pr": "PR open",
                  "progress": "in progress", "blocked": "blocked", "todo": "to do"}
         cols = {"done": "#2ea043", "merged": "#8957e5", "review": "#d29922", "pr": "#1f6feb",
                 "progress": "#58a6ff", "blocked": "#da3633", "todo": "#6e7681"}

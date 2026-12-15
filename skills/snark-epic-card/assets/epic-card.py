@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Epic infographic generator.
 
-Usage: python epic-card.py <epic-number> [--repo owner/name] [--out path.png] [--max-height 2400]
+Usage: python epic-card.py <epic-number> [--repo owner/name] [--out-dir DIR] [--aspect 1.78]
 
 Read-only: talks to GitHub through `gh api graphql` only.
 """
@@ -9,6 +9,7 @@ import argparse
 import datetime as dt
 import html
 import json
+import math
 import os
 import pathlib
 import re
@@ -17,7 +18,23 @@ import sys
 
 GQL_HEADER = "GraphQL-Features: sub_issues,issue_dependencies"
 HERE = pathlib.Path(__file__).resolve().parent
-DOWNLOADS = pathlib.Path.home() / "Downloads"
+
+
+def _downloads():
+	"""The real Downloads folder, which is not always under the home directory."""
+	if os.name == "nt":
+		try:
+			import winreg
+			k = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, k) as h:
+				v = winreg.QueryValueEx(h, "{374DE290-123F-4565-9164-39C4925E467B}")[0]
+			return pathlib.Path(os.path.expandvars(v))
+		except Exception:
+			pass
+	return pathlib.Path.home() / "Downloads"
+
+
+DOWNLOADS = _downloads()
 PROJECT_NAME = "Team Planning"
 
 
@@ -44,9 +61,12 @@ def gql(query, **variables):
 
 PR_FIELDS = """
 fragment P on PullRequest {
-  number title state isDraft merged url baseRefName headRefName body
+  number title state isDraft merged mergedAt createdAt url baseRefName headRefName body
+  reviewDecision
   repository { nameWithOwner }
   labels(first: 50) { nodes { name } }
+  latestReviews(first: 20) { nodes { author { login } state submittedAt } }
+  firstReview: reviews(first: 1) { nodes { submittedAt } }
 }
 """
 
@@ -248,6 +268,58 @@ def has_label(pr, text):
 	return any(text.lower() in l["name"].lower() for l in pr["labels"]["nodes"])
 
 
+def parse_ts(s):
+	return dt.datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
+
+
+def reviews_of(pr):
+	return [r for r in ((pr.get("latestReviews") or {}).get("nodes") or []) if r.get("submittedAt")]
+
+
+def approved_at(pr):
+	"""When this PR was signed off, or None. latestReviews holds one review per
+	reviewer, so this is the earliest reviewer still standing behind an approval."""
+	times = sorted(parse_ts(r["submittedAt"]) for r in reviews_of(pr) if r["state"] == "APPROVED")
+	return times[0] if times else None
+
+
+def reviewed_at(pr):
+	"""When review first happened on this PR, or None if nobody has looked yet."""
+	first = ((pr.get("firstReview") or {}).get("nodes") or [None])[0]
+	return parse_ts(first["submittedAt"]) if first else None
+
+
+def cleared_review(pr):
+	"""Somebody has reviewed this PR and nobody is holding it, so the only thing
+	left is a human saying yes.
+
+	GitHub's COMMENTED review state does NOT block a pull request — a reviewer
+	leaving notes has still reviewed it. Only CHANGES_REQUESTED holds a PR, and
+	that is what the author has to answer. Treating COMMENTED as "not reviewed"
+	parks a finished PR in the wrong column for as long as a nitpick stands.
+	"""
+	if pr["isDraft"] or pr["reviewDecision"] == "CHANGES_REQUESTED":
+		return False
+	return (pr["reviewDecision"] == "APPROVED" or reviewed_at(pr) is not None
+		or has_label(pr, "needs review"))
+
+
+def handoff_at(i):
+	"""When this task left its author's hands: the earliest moment a pull request
+	for it cleared review or was merged. None if that has not happened yet.
+	Merged counts because the diff is already public."""
+	times = []
+	for p in i["prs"].values():
+		if not (p["merged"] or p["state"] == "OPEN"):
+			continue
+		if p["merged"]:
+			times.append(parse_ts(p["mergedAt"]))
+		if cleared_review(p):
+			times.append(reviewed_at(p) or approved_at(p) or parse_ts(p["createdAt"]))
+	times = [t for t in times if t]
+	return min(times) if times else None
+
+
 def classify(i):
 	ps = (i["projStatus"] or "").lower()
 	reason = i["stateReason"]
@@ -260,7 +332,7 @@ def classify(i):
 		return "merged"
 	open_prs = [p for p in prs if p["state"] == "OPEN"]
 	if open_prs:
-		return "review" if any(has_label(p, "needs review") for p in open_prs) else "pr"
+		return "review" if any(cleared_review(p) for p in open_prs) else "pr"
 	if any(b["open"] for b in i["blockers"] or []):
 		return "blocked"
 	if ps == "in progress":
@@ -271,7 +343,7 @@ def classify(i):
 STATUS = {
 	# key: (icon, label, color, bucket, fine order)
 	"merged": ("🟣", "Merged, awaiting close", "#b083f0", 0, 0),
-	"review": ("👀", "In review", "#f2b84b", 0, 1),
+	"review": ("👀", "Ready to review", "#f2b84b", 0, 1),
 	"pr": ("🔀", "PR open", "#3fb950", 0, 2),
 	"progress": ("🔨", "In progress", "#4ea1ff", 0, 3),
 	"blocked": ("⛔", "Blocked", "#ff6b6b", 1, 4),
@@ -405,7 +477,7 @@ def pr_chip(p, stacks):
 		cls = "closed"
 	elif p["isDraft"]:
 		cls = "draft"
-	elif has_label(p, "needs review"):
+	elif cleared_review(p):
 		cls = "review"
 	else:
 		cls = "open"
@@ -470,6 +542,7 @@ class Renderer:
 	def __init__(self, root, stacks, repo):
 		self.root, self.stacks, self.repo = root, stacks, repo
 		self.set_level(0)
+		self.breaks = {}
 		self.rn = root["number"]
 		self.sec_of = {}
 		self.sections = {}  # id -> {"node", "label", "depth", "path", "parent"}
@@ -497,6 +570,17 @@ class Renderer:
 			else:
 				self.sec_of[c["number"]] = sec
 				self._assign(c, sec, path, depth)
+
+	def set_breaks(self, breaks):
+		"""{section id: {child index that should start a fresh column}}. Index 0 moves
+		the whole section instead, so a header never sits alone at a column's foot."""
+		self.breaks = {k: set(v) for k, v in (breaks or {}).items()}
+
+	def cont_mark(self, sid, ix):
+		s = self.sections[sid]
+		label = "Core tasks" if s["node"] is None else f'#{s["node"]["number"]} {esc(short(s["node"]["title"]))}'
+		return (f'<div class="node n-part contmark" data-mark="{ix}"><div class="row cont"><div class="mid">'
+			f'<div class="title">{label} <i>continued</i></div></div></div></div>')
 
 	def set_level(self, level):
 		self.level = level
@@ -647,7 +731,15 @@ class Renderer:
 			items += [f'<div class="node n-part n-sec">{self.section(e["number"])}</div>' for e in sub_epics(node)]
 		if not items:
 			items = ['<div class="node n-part"><div class="row empty"><span class="ico">🗂️</span><div class="mid"><div class="title">No tasks yet</div></div></div></div>']
-		return f'<section class="sec d{min(s["depth"], 3)}" style="--ac:{self.accent_of[sid]}">{self.sec_head(sid)}{tree(items)}</section>'
+		marks = self.breaks.get(sid, set())
+		out = []
+		for k, i in enumerate(items):
+			if k and k in marks:
+				out.append(self.cont_mark(sid, k))
+			out.append(i.replace('<div class="node ', f'<div data-ix="{k}" class="node ', 1))
+		items = out
+		cls = f'sec d{min(s["depth"], 3)}' + (" nextcol" if 0 in marks else "")
+		return f'<section class="{cls}" data-sid="{sid}" style="--ac:{self.accent_of[sid]}">{self.sec_head(sid)}{tree(items)}</section>'
 
 	def epic(self, node, path, depth):
 		return self.section(node["number"])
@@ -685,10 +777,14 @@ class Renderer:
 		top = max(layer.values())
 		if top >= len(ids):
 			layer = {i: 0 for i in ids}
+		# Boxes with no arrows at all go below every box that has one, so an arrow is
+		# never drawn across a block of work it has nothing to do with.
+		linked = {i for pair in e for i in pair}
+		chunk = lambda lst: [lst[k:k + 3] for k in range(0, len(lst), 3)]
 		rows = []
 		for lv in range(max(layer.values()) + 1):
-			ids_lv = [i for i in ids if layer[i] == lv]
-			rows += [ids_lv[k:k + 3] for k in range(0, len(ids_lv), 3)]
+			rows += chunk([i for i in ids if layer[i] == lv and i in linked])
+		rows += chunk([i for i in ids if i not in linked])
 		bh, gap, hgap = 38, 34, 8
 		pos = {}
 		for r, ids_r in enumerate(rows):
@@ -757,7 +853,10 @@ class Renderer:
 		with_pr = sum(has_pr(l) for l in open_leaves)
 		branch_only = sum(bool(l["branches"]) and not has_pr(l) for l in open_leaves)
 		waiting = sum(any(b["open"] for b in l["blockers"] or []) for l in open_leaves)
+		# The ring counts live work only, so say so rather than printing two totals.
+		n_dropped = counts.get("dropped", 0)
 		structure = f'<b>{n_epics}</b> sub-epics · <b>{n_tasks}</b> tasks' + (f' · <b>{n_subtasks}</b> sub-tasks' if n_subtasks else "")
+		structure += f' · <b>{n_dropped}</b> dropped, not counted below' if n_dropped else ""
 		work = (f'<span class="chip open">🔀 {with_pr} with PR</span><span class="chip branch"><span class="e">🌿</span>{branch_only} branch only</span>'
 			f'<span class="chip none">∅ {len(open_leaves) - with_pr - branch_only} no branch</span><span class="chip blocked">⛔ {waiting} waiting</span>')
 		r, circ = 30, 2 * 3.14159265 * 30
@@ -767,7 +866,7 @@ class Renderer:
 			f'<circle cx="38" cy="38" r="{r}" fill="none" stroke="url(#g)" stroke-width="8" stroke-linecap="round" '
 			f'stroke-dasharray="{circ * pct:.1f} {circ:.1f}" transform="rotate(-90 38 38)"/>'
 			f'<text x="38" y="37" text-anchor="middle" class="rp">{round(pct * 100)}%</text>'
-			f'<text x="38" y="51" text-anchor="middle" class="rs">{done}/{total}</text></svg>')
+			f'<text x="38" y="51" text-anchor="middle" class="rs">{done}/{total}{" live" if n_dropped else ""}</text></svg>')
 		return (f'<header><div class="kicker"><span class="pill">{esc(etype.upper())}</span> #{root["number"]} · {self.now:%b %d, %Y}{pg}</div>'
 			f'<div class="hrow"><h1>{esc(short(root["title"]))}</h1>{ring}</div><div class="structure">{structure}</div>'
 			f'<div class="chipsrow">{chips}</div><div class="chipsrow work">{work}</div></header>')
@@ -798,7 +897,7 @@ class Renderer:
 
 	def legend_body(self):
 		status_lg = "".join(f'<span class="lg"><span class="e">{v[0]}</span>{esc(v[1])}</span>' for v in STATUS.values())
-		work_lg = "".join(f'<span class="chip {c}">{t}</span>' for c, t in [("open", "PR open"), ("review", "needs review"), ("draft", "draft"), ("merged", "merged"), ("closed", "closed")])
+		work_lg = "".join(f'<span class="chip {c}">{t}</span>' for c, t in [("open", "PR open"), ("review", "ready to review"), ("draft", "draft"), ("merged", "merged"), ("closed", "closed")])
 		work_lg += ('<span class="chip branch"><span class="e">🌿</span>branch, no PR</span><span class="lg"><span class="chip none">∅</span>no branch yet</span>'
 			'<span class="lg"><span class="e">🛠️</span>WIP</span><span class="lg muted">(y/z) = PR y of a z-PR stack</span>')
 		dep_lg = ('<span class="dep by"><span class="e">⛔</span>waiting on <b>#N</b></span><span class="lg muted">blocker drawn elsewhere</span>'
@@ -810,7 +909,8 @@ class Renderer:
 			f'<div class="fh">Status</div><div class="legend">{status_lg}</div><div class="fh">Work</div><div class="legend prl">{work_lg}</div></div>')
 
 	def poster(self, w, h, cols, col_w):
-		"""One 16:9 page: a banner on top, then everything else flowing through fixed-height columns."""
+		"""One page: a banner on top, then everything else flowing through columns.
+		The caller measures `h` from the content rather than imposing an aspect ratio."""
 		inner = int(col_w - 22)
 		parts = self.chart_parts(inner)
 		flow = [self.dep_map(inner), parts.get("donut"), parts.get("pipeline"), parts.get("burnup"),
@@ -848,13 +948,27 @@ class Renderer:
 		ts = lambda s: dt.datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
 		created = sorted(ts(l.get("createdAt")) for l in live if l.get("createdAt"))
 		closed = sorted(ts(l.get("closedAt")) or now for l in live if l["status"] == "done")
+		# Handed off: a PR exists and review has cleared it, so it is out of the author's
+		# hands. Anything done was handed off at or before it closed, which keeps this
+		# curve above the done curve at every point.
+		handed = []
+		for l in live:
+			t = handoff_at(l)
+			if l["status"] == "done":
+				c = ts(l.get("closedAt")) or now
+				t = min(t, c) if t else c
+			if t:
+				handed.append(t)
+		handed.sort()
 		week = now - dt.timedelta(days=7)
 		pace = sum(t >= now - dt.timedelta(days=14) for t in closed) / 2
 		tiles = [(f"{round(100 * done / total) if total else 0}%", f"{done}/{total} done", "#3fb950"),
+			(f"{sum(l['status'] == 'review' for l in live)}", "ready to review", "#f2b84b"),
 			(f"+{sum(t >= week for t in closed)}", "closed in 7 days", "#22c3ee"),
 			(f"+{sum(t >= week for t in created)}", "new in 7 days", "#a78bfa"),
-			(f"{pace:g}/wk", "done, last 14 days", "#f2b84b")]
-		parts["tiles"] = '<div class="tiles">' + "".join(f'<div class="tile" style="--c:{c}"><b>{v}</b><span>{esc(t)}</span></div>' for v, t, c in tiles) + "</div>"
+			(f"{pace:g}/wk", "done, last 14 days", "#2dd4bf")]
+		parts["tiles"] = (f'<div class="tiles" style="grid-template-columns:repeat({len(tiles)},1fr)">'
+			+ "".join(f'<div class="tile" style="--c:{c}"><b>{v}</b><span>{esc(t)}</span></div>' for v, t, c in tiles) + "</div>")
 
 		# Burn-up: scope (tasks created) vs done over time.
 		if created:
@@ -879,17 +993,25 @@ class Renderer:
 			mid = t0 + (t1 - t0) / 2
 			xl = (f'<text x="{L}" y="{H - 5}" class="ax">{t0:%b %d}</text><text x="{x(mid):.1f}" y="{H - 5}" text-anchor="middle" class="ax">{mid:%b %d}</text>'
 				f'<text x="{W - R}" y="{H - 5}" text-anchor="end" class="ax">today</text>')
-			gap = len(live) - len(closed)
-			svg = (f'<svg width="{W}" height="{H}"><defs><linearGradient id="dg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3fb950" stop-opacity=".45"/>'
-				f'<stop offset="1" stop-color="#3fb950" stop-opacity=".04"/></linearGradient></defs>{grid}'
+			nd, nh, nt = len(closed), len(handed), len(live)
+			AMBER = "#f2b84b"
+
+			svg = (f'<svg width="{W}" height="{H}"><defs>'
+				f'<linearGradient id="dg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3fb950" stop-opacity=".5"/><stop offset="1" stop-color="#3fb950" stop-opacity=".05"/></linearGradient>'
+				f'<linearGradient id="hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{AMBER}" stop-opacity=".38"/><stop offset="1" stop-color="{AMBER}" stop-opacity=".04"/></linearGradient>'
+				f'</defs>{grid}'
+				f'<path d="{path(handed)} V{y(0):.1f} Z" fill="url(#hg)"/>'
 				f'<path d="{path(closed)} V{y(0):.1f} Z" fill="url(#dg)"/>'
 				f'<path d="{path(created)}" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="5 3"/>'
+				f'<path d="{path(handed)}" fill="none" stroke="{AMBER}" stroke-width="2"/>'
 				f'<path d="{path(closed)}" fill="none" stroke="#3fb950" stroke-width="2.2"/>'
-				f'<line x1="{x(t1):.1f}" x2="{x(t1):.1f}" y1="{y(len(closed)):.1f}" y2="{y(len(live)):.1f}" stroke="#ff6b6b" stroke-width="1.5" stroke-dasharray="2 2"/>'
-				f'<text x="{x(t1) - 5:.1f}" y="{(y(len(closed)) + y(len(live))) / 2 + 3:.1f}" text-anchor="end" class="ax gapl">{gap} to go</text>{xl}</svg>')
-			key = ('<div class="ckey"><span><i class="ln" style="--c:#a78bfa;border-top-style:dashed"></i>scope (tasks added)</span>'
-				'<span><i class="ln" style="--c:#3fb950"></i>done</span></div>')
-			parts["burnup"] = card("📈 Burn-up", key + svg, "The gap between the lines is the work still left.")
+				f'{xl}</svg>')
+			key = ('<div class="ckey">'
+				f'<span><i class="ln" style="--c:#a78bfa;border-top-style:dashed"></i><b>{nt - nh}</b> not started</span>'
+				f'<span><i class="ln" style="--c:{AMBER}"></i><b>{nh - nd}</b> ready to review</span>'
+				f'<span><i class="ln" style="--c:#3fb950"></i><b>{nd}</b> completed</span></div>')
+			parts["burnup"] = card("📈 Burn-up", key + svg,
+				"Ready to review means a PR is up, review has run and nobody asked for changes — it needs a human.")
 
 		# Status donut.
 		c = counts_of(leaves)
@@ -927,8 +1049,13 @@ class Renderer:
 			name = "Core" if s["node"] is None else f'<b>#{sid}</b> {esc(short(s["node"]["title"]))}'
 			pad = f'padding-left:{10 * s["depth"]}px' if s["depth"] else ""
 			srows.append(brow(f'<span class="bl wide" style="--ac:{self.accent_of[sid]};{pad}"><i></i><span>{name}</span></span>', per_sec[sid], scale, True))
-		skey = '<div class="ckey">' + "".join(f'<span><i class="sw" style="background:{cc[k]}"></i>{esc(STATUS[k][1].split(",")[0])}</span>' for k in order[:-1]) + "</div>"
-		parts["sections"] = card("🧩 Progress by section", skey + "".join(srows))
+		# Only key the statuses this epic actually has, and key every one it draws:
+		# dropped tasks are in the bars, so leaving them out left an unexplained segment.
+		present = {l["status"] for l in leaves}
+		skey = '<div class="ckey">' + "".join(f'<span><i class="sw" style="background:{cc[k]}"></i>{esc(STATUS[k][1].split(",")[0])}</span>'
+			for k in order if k in present) + "</div>"
+		parts["sections"] = card("🧩 Progress by section", skey + "".join(srows),
+			"Bar length is the section's size, not its progress. The count is done/total.")
 
 		people = {}
 		for l in leaves:
@@ -954,7 +1081,7 @@ class Renderer:
 			else:
 				stage["branch" if l.get("branches") else "none"] += 1
 		cols_meta = [("none", "∅", "No branch", "#6f7aa0"), ("branch", "🌿", "Branch", "#2dd4bf"), ("pr", "🔀", "PR open", cc["pr"]),
-			("review", "👀", "In review", cc["review"]), ("merged", "🟣", "Merged", cc["merged"])]
+			("review", "👀", "Ready to review", cc["review"]), ("merged", "🟣", "Merged", cc["merged"])]
 		top = max(list(stage.values()) + [1])
 		cols = "".join(f'<div class="col" style="--c:{col}"><b>{stage[k]}</b><i style="height:{max(3, 70 * stage[k] / top):.0f}px"></i>'
 			f'<span><span class="e">{ic}</span>{lab}</span></div>' for k, ic, lab, col in cols_meta)
@@ -1149,6 +1276,7 @@ footer.mini .legend { margin-bottom: 5px; }
 .dn { fill: #fff; font: 700 22px 'Segoe UI'; }
 .ckey { display: flex; flex-wrap: wrap; gap: 2px 9px; font-size: 10px; color: #aeb8dc; margin: 0 0 6px; }
 .ckey > span { display: inline-flex; align-items: center; gap: 4px; }
+.ckey b { color: #e6ebff; font-size: 11px; }
 .ln { display: inline-block; width: 14px; border-top: 2px solid var(--c); }
 .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; }
 .donut { display: flex; align-items: center; gap: 10px; }
@@ -1183,6 +1311,11 @@ footer.mini .legend { margin-bottom: 5px; }
 
 /* 16:9 poster */
 html.poster, html.poster body { width: var(--W); height: var(--H); }
+.contmark { break-after: avoid; }
+.contmark .row { border: 0; padding: 2px 0 5px; opacity: .75; }
+.contmark .title { font-size: 11px; letter-spacing: .4px; text-transform: uppercase; color: var(--ac); font-weight: 700; }
+.contmark .title i { font-style: normal; color: #8b95b0; font-weight: 600; }
+.sec.nextcol { break-before: column; }
 .poster main { height: 100vh; min-height: 0; display: flex; flex-direction: column; padding: 16px 18px 14px; background:
   radial-gradient(900px 500px at 100% 0%, #6d4aff2e, transparent 70%),
   radial-gradient(800px 600px at 0% 30%, #12b5d822, transparent 70%),
@@ -1209,7 +1342,41 @@ html.poster, html.poster body { width: var(--W); height: var(--H); }
 
 # ---------------------------------------------------------------- main
 
-def screenshot(root, stacks, repo, out_png, min_col=400, gap=14, pad=36):
+FRAGMENT_JS = """() => {
+  const out = {};
+  document.querySelectorAll('section.sec[data-sid]').forEach(s => {
+    const head = s.querySelector(':scope > .sk');
+    const tree = s.querySelector(':scope > .tree');
+    if (!head || !tree) return;
+    const home = Math.round(head.getBoundingClientRect().left);
+    const lead = new Map();                        // column -> its first child
+    [...tree.children].forEach(k => {
+      const left = Math.round(k.getBoundingClientRect().left);
+      if (!lead.has(left)) lead.set(left, k);
+    });
+    const add = [], placed = [];
+    lead.forEach((k, left) => {
+      if (left === home) return;                   // the column holding the header
+      if (k.dataset.mark !== undefined) placed.push(+k.dataset.mark);
+      else if (k.dataset.ix !== undefined) add.push(+k.dataset.ix);
+    });
+    const drop = [...tree.querySelectorAll(':scope > .contmark')]
+      .map(m => +m.dataset.mark).filter(m => !placed.includes(m));
+    if (add.length || drop.length) out[s.dataset.sid] = {add: add, drop: drop};
+  });
+  return out;
+}"""
+
+FITS_JS = """() => {
+  const f = document.querySelector('.flow'), m = document.querySelector('main');
+  return f.scrollWidth <= f.clientWidth + 1 && m.scrollHeight <= m.clientHeight + 1
+      && document.documentElement.scrollWidth <= innerWidth + 1;
+}"""
+
+PROBE_H = 40000
+
+
+def screenshot(root, stacks, repo, out_png, min_col=400, gap=14, pad=36, aspect=16 / 9, width=None):
 	from playwright.sync_api import sync_playwright
 	r = Renderer(root, stacks, repo)
 	with sync_playwright() as pw:
@@ -1217,36 +1384,81 @@ def screenshot(root, stacks, repo, out_png, min_col=400, gap=14, pad=36):
 		page = browser.new_page(viewport={"width": 1600, "height": 900}, device_scale_factor=2)
 		html_path = HERE / "epic-render.html"
 
-		def attempt(w):
-			h = round(w * 9 / 16)
-			cols = max(1, (w - pad + gap) // (min_col + gap))
+		def render(cols, h, breaks=None):
+			w = width or round(pad + cols * min_col + gap * (cols - 1))
 			col_w = (w - pad - gap * (cols - 1)) / cols
+			r.set_breaks(breaks)
 			doc = r.poster(w, h, cols, col_w)
-			page.set_viewport_size({"width": w, "height": h})
+			page.set_viewport_size({"width": w, "height": min(h, PROBE_H)})
 			html_path.write_text(doc, encoding="utf-8")
 			page.goto(html_path.as_uri(), wait_until="networkidle")
 			page.wait_for_function("() => Array.from(document.images).every(i => i.complete)", timeout=15000)
-			fits = page.evaluate("""() => { const f = document.querySelector('.flow'); const m = document.querySelector('main');
-				return f.scrollWidth <= f.clientWidth + 1 && m.scrollHeight <= m.clientHeight + 1 && document.documentElement.scrollWidth <= innerWidth + 1; }""")
-			return fits, h, cols, doc
+			return w, doc
 
-		found = None
-		for level in range(6):
-			r.set_level(level)
-			for w in range(1600, 4001, 64):
-				fits, h, cols, doc = attempt(w)
-				if fits:
-					found = (w, h, cols, level)
-					break
-			if found:
+		def fit_height(cols, breaks=None, start=None):
+			"""Shortest poster that holds everything at this column count. There is no
+			fixed aspect ratio any more, so height is whatever the content asks for."""
+			if start is None:
+				# Given far more height than it needs, the flow stacks everything into one
+				# column, so the last child's foot measures the content at this column
+				# width. scrollHeight cannot: the box is taller than its contents.
+				render(cols, PROBE_H, breaks)
+				stack, chrome = page.evaluate("""() => {
+					const f = document.querySelector('.flow'), top = f.getBoundingClientRect().top;
+					const feet = [...f.children].map(k => k.getBoundingClientRect().bottom);
+					return [Math.max(...feet) - top, innerHeight - f.clientHeight];
+				}""")
+				start = math.ceil(stack / cols) + chrome
+			h = max(360, start)
+			for _ in range(24):
+				render(cols, h, breaks)
+				if page.evaluate(FITS_JS):
+					return h
+				h = math.ceil(h * 1.05) + 8
+			return h
+
+		if width:
+			cols = max(1, int((width - pad + gap) // (min_col + gap)))
+			h = fit_height(cols)
+		else:
+			best = None
+			for n in range(2, 9):
+				hn = fit_height(n)
+				wn = round(pad + n * min_col + gap * (n - 1))
+				score = abs(math.log((wn / hn) / aspect))
+				if best is None or score < best[0]:
+					best = (score, n, hn)
+			_, cols, h = best
+
+		# A panel taller than one column continues in the next one. Without a header on
+		# the continuation it reads as a handful of orphaned tasks, so measure where the
+		# splits land, label them, and settle the layout again.
+		breaks = {}
+		for _ in range(6):
+			w, doc = render(cols, h, breaks)
+			if not page.evaluate(FITS_JS):
+				h = fit_height(cols, breaks, start=h)
+				w, doc = render(cols, h, breaks)
+			moved = False
+			for sid, v in page.evaluate(FRAGMENT_JS).items():
+				sid = int(sid)
+				was = breaks.get(sid, set())
+				# A marker that no longer heads a column is stale: the row it labelled
+				# shifted back, so drop it and take wherever the split landed instead.
+				now = (was - set(v["drop"])) | set(v["add"])
+				if now != was:
+					breaks[sid], moved = now, True
+			if not moved:
 				break
-		if not found:
-			print("warning: content still overflows at 4000 px wide; rendering anyway", file=sys.stderr)
-			found = (w, h, cols, level)
-		w, h, cols, level = found
+		else:
+			print("warning: panel continuations did not settle; some may be unlabelled", file=sys.stderr)
+
+		page.set_viewport_size({"width": w, "height": h})
 		page.screenshot(path=str(out_png), clip={"x": 0, "y": 0, "width": w, "height": h})
 		(HERE / f"{out_png.stem}.html").write_text(doc, encoding="utf-8")
-		print(f"poster: {w}x{h} css px ({w * 2}x{h * 2} real), {cols} columns, collapse level {level}", file=sys.stderr)
+		marked = sum(len(v) for v in breaks.values())
+		print(f"poster: {w}x{h} css px ({w * 2}x{h * 2} real), {cols} columns, "
+			f"aspect {w / h:.2f}, {marked} panel continuation(s) labelled", file=sys.stderr)
 		html_path.unlink(missing_ok=True)
 		browser.close()
 	return [(out_png, w, h, "poster")]
@@ -1257,7 +1469,9 @@ def main():
 	ap.add_argument("epic", type=int)
 	ap.add_argument("--repo", default=None, help="owner/name; defaults to the repo in the current directory")
 	ap.add_argument("--out-dir", default=str(DOWNLOADS))
-	ap.add_argument("--min-col", type=int, default=400, help="minimum column width in CSS px")
+	ap.add_argument("--min-col", type=int, default=400, help="column width in CSS px")
+	ap.add_argument("--aspect", type=float, default=16 / 9, help="target width/height; the poster grows to fit either way")
+	ap.add_argument("--width", type=int, default=None, help="force the poster width in CSS px instead of matching --aspect")
 	ap.add_argument("--dump", action="store_true", help="also write the fetched tree as JSON")
 	ap.add_argument("--from-json", help="render a tree saved by --dump instead of fetching")
 	ap.add_argument("--no-open", action="store_true", help="don't open the output folder when done")
@@ -1281,7 +1495,7 @@ def main():
 	run_dir.mkdir(parents=True)
 	for old in HERE.glob(f"{base}-*.html"):
 		old.unlink()
-	outs = screenshot(root, stacks, a.repo, run_dir / f"{base}.png", a.min_col)
+	outs = screenshot(root, stacks, a.repo, run_dir / f"{base}.png", a.min_col, aspect=a.aspect, width=a.width)
 
 	done, total, leaves = stats(root)
 	counts = {}
