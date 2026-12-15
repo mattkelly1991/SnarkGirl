@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.24.1] - 2026-12-15
+
+### Fixed
+
+- **Epic Card was missing from the plugin description.** Every other skill was
+  advertised in the marketplace listing; the one that renders a whole epic as a
+  shareable poster was not, so nobody shopping for it could find it. Added to
+  all five plugin manifests, plus the Codex `shortDescription` and
+  `longDescription`.
+
 ## [1.24.0] - 2026-12-15
 
 Epic Card, rebuilt against a live 94-task epic. Every item below came from
