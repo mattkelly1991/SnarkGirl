@@ -66,6 +66,7 @@ fragment P on PullRequest {
   repository { nameWithOwner }
   labels(first: 50) { nodes { name } }
   latestReviews(first: 20) { nodes { author { login } state submittedAt } }
+  firstReview: reviews(first: 1) { nodes { submittedAt } }
 }
 """
 
@@ -282,27 +283,39 @@ def approved_at(pr):
 	return times[0] if times else None
 
 
+def reviewed_at(pr):
+	"""When review first happened on this PR, or None if nobody has looked yet."""
+	first = ((pr.get("firstReview") or {}).get("nodes") or [None])[0]
+	return parse_ts(first["submittedAt"]) if first else None
+
+
 def cleared_review(pr):
-	"""The PR has been through review and is now somebody else's move."""
-	return pr["reviewDecision"] == "APPROVED" or approved_at(pr) is not None or has_label(pr, "needs review")
+	"""Somebody has reviewed this PR and nobody is holding it, so the only thing
+	left is a human saying yes.
+
+	GitHub's COMMENTED review state does NOT block a pull request — a reviewer
+	leaving notes has still reviewed it. Only CHANGES_REQUESTED holds a PR, and
+	that is what the author has to answer. Treating COMMENTED as "not reviewed"
+	parks a finished PR in the wrong column for as long as a nitpick stands.
+	"""
+	if pr["isDraft"] or pr["reviewDecision"] == "CHANGES_REQUESTED":
+		return False
+	return (pr["reviewDecision"] == "APPROVED" or reviewed_at(pr) is not None
+		or has_label(pr, "needs review"))
 
 
 def handoff_at(i):
 	"""When this task left its author's hands: the earliest moment a pull request
-	for it was approved, merged, or flagged as waiting on a human. None if that
-	has not happened. Merged counts because the diff is already public."""
+	for it cleared review or was merged. None if that has not happened yet.
+	Merged counts because the diff is already public."""
 	times = []
 	for p in i["prs"].values():
+		if not (p["merged"] or p["state"] == "OPEN"):
+			continue
 		if p["merged"]:
-			times += [parse_ts(p["mergedAt"]), approved_at(p)]
-		elif p["state"] == "OPEN" and not p["isDraft"]:
-			t = approved_at(p)
-			if t is None and has_label(p, "needs review"):
-				# No approval event to point at, so use the last time a reviewer looked.
-				seen = sorted(parse_ts(r["submittedAt"]) for r in reviews_of(p))
-				t = seen[-1] if seen else parse_ts(p["createdAt"])
-			if t:
-				times.append(t)
+			times.append(parse_ts(p["mergedAt"]))
+		if cleared_review(p):
+			times.append(reviewed_at(p) or approved_at(p) or parse_ts(p["createdAt"]))
 	times = [t for t in times if t]
 	return min(times) if times else None
 
@@ -998,7 +1011,7 @@ class Renderer:
 				f'<span><i class="ln" style="--c:{AMBER}"></i><b>{nh - nd}</b> ready to review</span>'
 				f'<span><i class="ln" style="--c:#3fb950"></i><b>{nd}</b> completed</span></div>')
 			parts["burnup"] = card("📈 Burn-up", key + svg,
-				"Ready to review means the PR is up and Copilot has signed off — it is waiting on a human.")
+				"Ready to review means a PR is up, review has run and nobody asked for changes — it needs a human.")
 
 		# Status donut.
 		c = counts_of(leaves)

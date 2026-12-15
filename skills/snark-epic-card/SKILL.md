@@ -66,8 +66,8 @@ Done-versus-not hides the state that matters most to the person doing the work, 
 draws three lines:
 
 - **not started** — no reviewed PR behind it yet
-- **ready to review** — a PR is up and Copilot has signed off, so it only needs a human.
-  Merged counts too, since the diff is already public
+- **ready to review** — a PR is up, review has run, and nobody has requested changes, so the
+  only thing left is a human. Merged counts too, since the diff is already public
 - **completed** — closed
 
 The counts live in the key above the chart, not drawn over the curves, and they add up to the
@@ -76,6 +76,18 @@ epic's live task count.
 **Ready to review** is one name used everywhere: the burn-up band, the donut, the pipeline, the
 status chips and the PR chips all mean the same thing by it, so the panels agree. It used to key
 off a `needs review` label nobody sets, which is why it used to read zero.
+
+The line between it and plain **PR open** is what is actually holding the PR:
+
+- GitHub's `COMMENTED` review state **does not block a pull request**. A reviewer leaving notes
+  has still reviewed it. Only `CHANGES_REQUESTED` hands the PR back to its author, and that is
+  the one state that keeps a PR out of "ready to review"
+- A draft is never ready, however many approvals it has
+- A PR nobody has reviewed yet is not ready either — it is still just "PR open"
+
+Reading `COMMENTED` as "not reviewed" is the easy mistake, and an expensive one: it parks a
+finished PR in the wrong column for as long as a single nitpick stands, and on a repo where a
+bot comments on everything that is most of them.
 
 One caveat worth saying out loud when you post it: the top band is named for the common case,
 but it also holds in-progress, blocked, and PRs that review has not cleared — not only untouched
