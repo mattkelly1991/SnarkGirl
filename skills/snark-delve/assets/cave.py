@@ -6,12 +6,14 @@ defects — SnarkGirl is the DM and must not arrive holding a review opinion.
 
     python cave.py 4671 --repo Nakamir-Code/Nakamir
 
-Writes <out>/data.js for board.html, and prints a terrain briefing for the DM.
-Monsters are injected separately at <out>/monsters.json (written as play
-proceeds); if absent the board simply starts empty, which is correct — nothing
-has been found yet.
+Writes <out>/board.json — the ONE source of truth that table.py serves and
+dm.py edits. The board starts with no monsters, which is correct: nothing has
+been found yet. SnarkGirl adds them with `dm.py add-monster` as play proceeds.
 """
 import argparse, json, os, re, subprocess, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import board as B
 
 PARTY = [
     {'id': 'oracle', 'n': 'The Oracle', 'ic': '\U0001F52E', 'col': '#c9a6ff', 'tag': 'historian',
@@ -84,7 +86,8 @@ def main():
     ap.add_argument('pr', type=int)
     ap.add_argument('--repo', help='owner/name (defaults to the current directory\'s repo)')
     ap.add_argument('--worktree', help='path to the PR-head worktree (for history)')
-    ap.add_argument('--out', default='.', help='where to write data.js')
+    ap.add_argument('--out', default='.', help='where to write board.json')
+    ap.add_argument('--force', action='store_true', help='overwrite an in-progress delve')
     a = ap.parse_args()
 
     R = ['--repo', a.repo] if a.repo else []
@@ -117,36 +120,24 @@ def main():
                   '{nodes{isResolved path line comments(first:2){nodes{author{login} body}}}}}}}'
                   % ((a.repo or '/').split('/')[0], (a.repo or '/').split('/')[-1], a.pr)])
 
-    mpath = os.path.join(a.out, 'monsters.json')
-    monsters = json.load(open(mpath, encoding='utf-8')) if os.path.exists(mpath) else []
-    for m in monsters:
-        m.setdefault('line', None)
-        m.setdefault('no', '')
-        if m.get('anchor') and m.get('line') is None:
-            for i, L in enumerate(files.get(m.get('file'), {}).get('lines', [])):
-                if m['anchor'] in L['c']:
-                    m['line'], m['no'] = i, L['n']
-                    break
-    for r in rooms:
-        r['n'] = sum(1 for m in monsters
-                     if m.get('file') == r['f'] and m.get('st') not in ('fled', 'slain'))
-
-    DATA = {'files': files, 'rooms': rooms, 'party': PARTY, 'turns': [],
-            'monsters': monsters, 'items': {}, 'round': 1,
-            'pr': {'number': meta['number'], 'title': meta['title'],
-                   'author': meta['author']['login'], 'sha': meta['headRefOid'][:9],
-                   'adds': meta['additions'], 'dels': meta['deletions'],
-                   'nfiles': meta['changedFiles']}}
+    st = B.blank({'number': meta['number'], 'title': meta['title'],
+                  'author': meta['author']['login'], 'sha': meta['headRefOid'][:9],
+                  'adds': meta['additions'], 'dels': meta['deletions'],
+                  'nfiles': meta['changedFiles'], 'base': meta.get('baseRefName')})
+    st['files'], st['rooms'], st['party'] = files, rooms, PARTY
     os.makedirs(a.out, exist_ok=True)
-    open(os.path.join(a.out, 'data.js'), 'w', encoding='utf-8').write(
-        'const DATA=' + json.dumps(DATA) + ';')
+    out_path = os.path.join(a.out, 'board.json')
+    if os.path.exists(out_path) and not a.force:
+        sys.exit('%s already exists — a delve is in progress. Use --force to start over.' % out_path)
+    B.save(out_path, st)
+    DATA = st
 
     out = sys.stdout
     try:
         out.reconfigure(encoding='utf-8', errors='replace')
     except Exception:
         pass
-    print('cave built: %d rooms, %d monsters, head %s' % (len(rooms), len(monsters), DATA['pr']['sha']))
+    print('cave built: %d rooms, no monsters yet, head %s' % (len(rooms), DATA['pr']['sha']))
     print('\n=== TERRAIN BRIEFING (facts only — do NOT review the code) ===')
     print('PR #%(number)s  %(title)s  by @%(author)s  +%(adds)s/-%(dels)s' % DATA['pr'])
     print('\nROOMS by size:')

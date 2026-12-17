@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>The Delve — #4671</title>
+<html lang="en"><head><meta charset="utf-8"><title>The Delve</title>
 <style>
 :root{--bg:#0b0912;--p1:#13101c;--p2:#1a1626;--p3:#231d31;--ink:#eae5f3;--dim:#9b90b4;
 --dim2:#6a5f84;--line:#2b2440;--gold:#e8b44a;--rose:#ff6b9d;--cy:#5ad8e0;--gr:#7ddb8f;--rd:#ff6b6b;}
@@ -523,10 +523,10 @@ font-size:12.5px;transition:.3s;z-index:400}
     <button class="sfxb" id="sfxb" onclick="toggleSfx()" title="sound">🔊</button>
     <span class="turnpill you" id="turnp">your turn</span>
     <span class="pill" id="conn">connecting…</span>
-    <span class="pill wt">worktree @9ce959e81</span>
+    <span class="pill wt" id="wt">worktree</span>
   </div>
 
-  <div class="rail" id="rail"></div>
+  <div class="rail" id="rail_el"></div>
 
   <div class="view">
     <div class="tabs" id="tabs"></div>
@@ -589,6 +589,5 @@ font-size:12.5px;transition:.3s;z-index:400}
 <div id="fx"></div>
 <div id="tip"></div><div class="toast" id="to"></div>
 
-<script src="data.js"></script>
-<script src="game.js"></script>
+<script src="board.js"></script>
 </body></html>

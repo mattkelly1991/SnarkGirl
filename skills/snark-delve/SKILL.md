@@ -48,18 +48,26 @@ git -C <repo> update-ref -d refs/snarkdelve/pr<N>
 ### 2. Build the cave from mechanical facts only
 
 ```bash
-python {skill_dir}/assets/cave.py <PR number> --repo owner/name
+python cave.py <PR> --repo owner/name --worktree <wt> --out <session>
 ```
 
-Gathers the diff, per-file history (`git log`/`blame`, commit count, distinct authors, past `fix:`/`revert:` commits), CI state, review threads, and the commit sequence. **It does not read the code for defects.** It emits `data.js` — the rooms, the party, the terrain.
+Gathers the diff, pre-PR per-file history (commit count, distinct authors, past `fix:`/`revert:` commits — **excluding the PR's own commits**, or it hands the DM this PR's messages back as "history"), CI state, review threads and the commit sequence. **It does not read the code for defects.** It writes `board.json` and prints a terrain briefing.
 
-### 3. Serve the board and arm the watcher
+The board starts with **no monsters**, which is correct: nothing has been found yet.
+
+### 3. Serve the table
 
 ```bash
-python {skill_dir}/assets/table.py          # serves board.html on 127.0.0.1:8744
+cd <session> && python table.py       # http://127.0.0.1:8744/
 ```
 
-Then arm a Monitor on `inbox.jsonl`, tracked **by byte offset** (not line count, not id). When the user acts in the browser, SnarkGirl is woken within seconds and plays the turn. Without this the game is dead — the user clicks and nothing happens.
+### 4. SnarkGirl waits to be woken
+
+```bash
+python dm.py wake                      # blocks until the Hand acts
+```
+
+**No watcher, no file tailing, no polling loop.** `/inbox` holds the connection open and returns the moment an action lands; the browser does the same on `/events`. A `watch_board` thread notices *any* write to `board.json` — including SnarkGirl's own — so every mutation reaches the page in about a second regardless of who made it.
 
 ---
 
@@ -206,19 +214,35 @@ A single local page, CRPG-shaped: **portrait rail → code viewport → quest lo
 
 ---
 
+## Architecture
+
+```
+                board.json          the ONE source of truth
+                     |
+                 board.py           the rules - AP, turns, engage, rulings
+                /         \
+          table.py         dm.py    the server and SnarkGirl, same rules
+      /state /events /act  /inbox
+              |
+          board.js          renders. owns nothing but sound and drawer height.
+```
+
+The browser **never decides whether an action is legal.** It posts intent; `board.py` accepts or refuses with a sentence the player can read — *"Opening a fight costs 2 AP, you have 1. End the turn."* A refusal is an answer, not an error, and it surfaces as a bar that stays up rather than a toast that vanishes.
+
+`slay` goes through the same rules SnarkGirl's own CLI uses, so she cannot kill a monster the Hand has not signed for either. `board.json` is written via `os.replace`, so a reader never sees half a file.
+
 ## Hard-won implementation rules
 
-These were all learned by breaking. Do not relearn them.
+Learned by breaking. Do not relearn them.
 
-1. **One source of truth.** The prototype had three — a baked `data.js`, browser `localStorage`, and the server ledger. Every sync bug came from this. **The server owns board state; the page renders it; localStorage holds preferences only.**
-2. **Everything from the ledger must be idempotent.** The browser can reload at any moment and the ledger is append-only. A non-idempotent apply produced an infinite wall of duplicated monster speeches.
-3. **Action IDs must be monotonic**, never derived from line count. Removing one line reused an id and silently ate a turn.
-4. **Watch the inbox by byte offset.** Not line count, not id.
-5. **Force UTF-8 on the watcher.** A 🤫 in a chat message threw `charmap` on Windows and dropped the message entirely.
-6. **Serve with `Cache-Control: no-store`.** Two separate "the code is broken" investigations were stale JS.
-7. **Make failure loud.** A silent `post()` that bailed on `file://` cost twenty minutes. Show a persistent red bar naming the broken hop.
-8. **Never let a stale pending action trap the turn.** Show the blocking id, offer `🔄 resync` and `cancel · refund 1 AP`.
-9. **Agents get read-only git and no build commands.** Only `git log`, `git show`, `git blame`, `grep`, `cat`. Hands are the Hand's.
+1. **One source of truth.** The first build had three — a baked `data.js`, browser `localStorage`, and an append-only ledger. *Every* sync bug came from this: phantom pending actions that trapped the turn, a DM menu offering a fight that was already over, an infinite wall of duplicated monster speeches. Fixed by making the server the only authority.
+2. **Rules live in exactly one place.** When the browser enforced them too, the two copies drifted within hours.
+3. **The server does not own the only write path**, so it cannot rely on being told. Watch the board file's mtime and notify — then SnarkGirl's own edits reach the page as well.
+4. **Serve with `Cache-Control: no-store`.** Two separate "the code is broken" investigations turned out to be stale JS.
+5. **Make failure loud.** A silent `post()` that bailed on `file://` cost twenty minutes. Name the broken hop.
+6. **Force UTF-8 on anything that prints.** A 🤫 in a chat message threw `charmap` on Windows and silently dropped the message.
+7. **Turn state is derived from the board, never cached client-side.** Cache it and a stale entry will trap the turn forever.
+8. **Agents get read-only git and no build commands.** Only `git log`, `git show`, `git blame`, `grep`, `cat`. Hands are the Hand's.
 
 ---
 
