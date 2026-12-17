@@ -12,6 +12,9 @@ const esc = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
 let S = null;                 // the board, straight from the server
 let cur = null, sel = null, pins = [], pi = -1, roaming = false;
 let lastSeen = -1, lastLog = 0, lastTurn = null;
+let PEND = [];                // your messages, shown before the server confirms
+let TYPING = new Set();       // who is expected to answer
+let typingAt = 0;
 
 const P   = () => Object.fromEntries((S.party||[]).map(p => [p.id, p]));
 const me  = () => (S.party||[]).find(p => p.id === 'hand') || {ap:0, apmax:5};
@@ -259,16 +262,24 @@ function renderBag(){
 
 /* ===================== banter ===================== */
 function dlgR(){
-  const L=S.log||[];
+  const L=(S.log||[]).concat(PEND);
   dlg.innerHTML = L.map(e=>{
     const who = e.who==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : nameOf(e.who);
     const body = e.kind==='turn'
       ? `<div class="tx">${linkify(e.one||e.text)}</div>
          ${e.one&&e.text?`<div class="tx it">“${esc(e.text)}”</div>`:''}`
       : `<div class="tx">${e.icon?e.icon+' ':''}${chipRefs(chipMentions(e.text||''))}</div>`;
-    return `<div class="msg"><div class="av" style="background:${who.col}1a">${who.ic}</div><div class="bd">
-      <div class="nm" style="color:${who.col}">${who.n}<span class="rm"> R${e.round}${e.room?' · '+esc(e.room):''}</span></div>
-      ${body}</div></div>`; }).join('');
+    const tag = e.pending ? '<span class="sending"><i></i><i></i><i></i> sending</span>'
+              : e.failed  ? '<span class="failed">did not send</span>'
+              : e.to ? `<span class="rm"> → ${(Array.isArray(e.to)?e.to:[e.to]).map(k=>nameOf(k).n).join(', ')}</span>` : '';
+    return `<div class="msg ${e.pending?'pending':''} ${e.failed?'failed':''}">
+      <div class="av" style="background:${who.col}1a">${who.ic}</div><div class="bd">
+      <div class="nm" style="color:${who.col}">${who.n}<span class="rm"> R${e.round}${e.room?' · '+esc(e.room):''}</span>${tag}</div>
+      ${body}</div></div>`; }).join('')
+    + [...TYPING].map(k=>{ const p=nameOf(k);
+        return `<div class="msg typing"><div class="av" style="background:${p.col}1a">${p.ic}</div>
+          <div class="bd"><div class="nm" style="color:${p.col}">${p.n}</div>
+          <div class="bub"><i></i><i></i><i></i></div></div></div>`; }).join('');
   qn2.textContent = L.filter(e=>e.who==='hand').length || '';
   scrollBanter(); }
 const scrollBanter = () => { const p=document.getElementById('p-banter');
@@ -569,9 +580,25 @@ async function send(){ const v=qi.value.trim(); if(!v) return;
       refs.push({file:full,line:n?+n:null,
                  snip:i!==null?S.files[full].lines.slice(Math.max(0,i-1),i+4).map(l=>(l.n||'   ')+'  '+l.c).join('\n'):''}); }
     return m0; });
+  const to = mentionsIn(v);
   qi.value=''; document.getElementById('mbox').classList.remove('on');
   pane('banter');
-  await act(myTurn()?'say':'steer',{text:v,to:mentionsIn(v),refs}); }
+
+  // show it immediately - the server confirming is not the user's problem
+  const mine = {who:'hand', text:v, round:S.round, to, pending:true, key:Date.now()};
+  PEND.push(mine); dlgR(); scrollBanter();
+
+  // and say who owes an answer
+  const who = to.includes('all') ? (S.party||[]).filter(p=>p.id!=='hand').map(p=>p.id).concat('sg')
+                                 : to.slice();
+  TYPING = new Set(who); typingAt = Date.now(); dlgR();
+
+  const ok = await act(myTurn()?'say':'steer',{text:v,to,refs});
+  mine.pending = false;
+  mine.failed = !ok;
+  if (ok) { PEND = PEND.filter(x => x !== mine); }   // the board now carries it
+  else { TYPING.clear(); }
+  dlgR(); scrollBanter(); }
 
 /* ===================== combat beats ===================== */
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -613,6 +640,7 @@ function renderAll(){
   const L=S.log||[];
   if(L.length>lastLog){
     const fresh=L.slice(lastLog); lastLog=L.length;
+    fresh.forEach(e=>{ if(e.who && e.who!=='hand') TYPING.delete(e.who); });
     if(fresh.some(e=>e.who!=='hand')) beep('banter');
     const b=fresh.find(e=>e.beat); if(b) playBeat(b); }
   if(lastTurn==='party'&&S.turn==='hand') beep('turn');
@@ -647,4 +675,5 @@ document.addEventListener('keydown',e=>{
   grab.addEventListener('dblclick',()=>{ BH(360); localStorage.removeItem('delve_bh'); }); })();
 
 document.addEventListener('pointerdown',()=>{ const c=ac(); if(c&&c.state==='suspended') c.resume(); },{once:true});
+setInterval(()=>{ if(TYPING.size && Date.now()-typingAt > 180000){ TYPING.clear(); dlgR(); } }, 5000);
 pullState().then(events);
