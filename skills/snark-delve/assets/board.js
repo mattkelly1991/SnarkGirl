@@ -33,6 +33,7 @@ async function pullState() {
   const r = await fetch('/state', {cache:'no-store'});
   S = await r.json();
   lastSeen = S.version;
+  netOk();
   renderAll();
 }
 async function events() {
@@ -60,11 +61,13 @@ async function act(kind, payload) {
     return true;
   } catch (e) { netBad('Send failed (' + e.message + '). Your ' + kind + ' did not reach her.'); return false; }
 }
-function netOk(msg) { const n = document.getElementById('net'); if (!n) return;
+function netOk(msg) {
+  // the pill reflects the connection, not whether there was a message to show
+  conn.textContent = '● table live'; conn.className = 'pill wt';
+  const n = document.getElementById('net'); if (!n) return;
   if (!msg) { n.className = 'netbar'; n.innerHTML = ''; return; }
   n.className = 'netbar ok'; n.innerHTML = '✅ ' + esc(msg) + ' — SnarkGirl has it';
-  clearTimeout(netOk._t); netOk._t = setTimeout(() => { n.className = 'netbar'; n.innerHTML=''; }, 3000);
-  conn.textContent = '● table live'; conn.className = 'pill wt'; }
+  clearTimeout(netOk._t); netOk._t = setTimeout(() => { n.className = 'netbar'; n.innerHTML=''; }, 3000); }
 function netBad(msg) { const n = document.getElementById('net'); if (n) {
     n.className = 'netbar bad'; n.innerHTML = '⛔ <b>' + esc(msg) + '</b>'; }
   conn.textContent = '○ server down'; conn.className = 'pill off'; }
