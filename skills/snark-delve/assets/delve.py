@@ -122,6 +122,8 @@ def new(pr, clone):
 
 
 def drop_tree(clone, tree, number, force=False):
+    if os.path.isdir(tree + '-lab'):         # only ever a throwaway copy; see lab.py
+        run('git', 'worktree', 'remove', '--force', tree + '-lab', cwd=clone)
     if os.path.isdir(tree):
         run('git', 'worktree', 'remove', *(['--force'] if force else []), tree, cwd=clone)
     run('git', 'worktree', 'prune', cwd=clone)
@@ -180,9 +182,11 @@ def stamp():
 
 
 def health():
+    """Our server's vitals, or None. Something else may be living on this port."""
     try:
         with urllib.request.urlopen(BASE + '/health', timeout=2) as r:
-            return json.load(r)
+            h = json.load(r)
+            return h if isinstance(h, dict) and h.get('app') == 'delve' else None
     except (OSError, ValueError):
         return None
 

@@ -7,6 +7,9 @@ cave.py         builds a starting board from mechanical facts only
 party.py        the seven classes, who suits a PR, and how big a place it is
 table.py        one server for every delve; its docstring lists the endpoints
 dm.py           SnarkGirl's moves, through the same rules
+crew.py         sends teammates out with a fixed read-only pass
+lab.py          a throwaway copy to test in, and what this machine can test with
+keeper.py       calls SnarkGirl back when nobody is at the table
 ending.py       the board as a markdown file, and as a GitHub review
 lobby.html      every delve, open or remove
 board.html/js   one delve. renders; owns nothing but the sound toggle
@@ -20,11 +23,14 @@ Nothing is copied per session. Each delve is a folder in `~/.snarkgirl/delves`:
 <owner>-<repo>-<pr>/board.json     the ONE source of truth
 <owner>-<repo>-<pr>/terrain.txt    the briefing the DM started from
 <owner>-<repo>-<pr>/.wake-cursor   the last action SnarkGirl has seen
+<owner>-<repo>-<pr>/shots/         screenshots from tests
+setup/<owner>-<repo>.json          what a repo needs to run; never secrets
 reviews/<delve>-<sha>.md           saved reviews; these outlive the delve
 ```
 
 plus a detached worktree at `<clone>-delve-<pr>` and `refs/snarkdelve/pr<pr>`.
-`DELVE_HOME` moves the folder and `DELVE_PORT` moves the table off 8744.
+`DELVE_CLI` (claude or copilot) and `DELVE_CLI_MODEL` (Copilot only) choose who is
+called back. `DELVE_HOME` moves the folder and `DELVE_PORT` moves the table off 8744.
 
 A refusal is an answer, not an error: the server replies `200` with a sentence
 the player can read, and the board unchanged. Requests from any other origin get

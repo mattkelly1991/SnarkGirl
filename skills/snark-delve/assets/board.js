@@ -16,8 +16,6 @@ let S = null;                 // the board, straight from the server
 let cur = null, sel = null, pins = [], pi = -1;
 let lastSeen = -1, lastLog = null, lastTurn = null;
 let PEND = [];                // your messages, shown before the server confirms
-let TYPING = new Set();       // who is expected to answer
-let typingAt = 0;
 let down = false;             // did the last poll fail
 let shown = null;             // which file's code is on screen
 let OPEN = new Set();         // findings the reader has expanded
@@ -31,7 +29,8 @@ const verdictOf = m => (S.verdicts||{})[String(m.id)];
 const liveM = () => (S.monsters||[]).filter(m => alive(m) && (verdictOf(m)||{}).v !== 'banished');
 const cornered = m => m && m.hp <= 0 && alive(m);
 const myFight = () => (S.monsters||[]).find(m => (S.eng||{})[String(m.id)] === 'hand' && alive(m));
-const myTurn = () => S && S.turn === 'hand' && S.status === 'open';
+const auto = () => !!(S && S.auto && S.status === 'open');
+const myTurn = () => S && S.turn === 'hand' && S.status === 'open' && !S.auto;
 const boutsOf = id => (S.bouts||{})[String(id)] || [];
 const signersOf = id => (S.sign||{})[String(id)] || {};
 
@@ -55,7 +54,7 @@ async function events() {
       const b = await r.json();
       if (down) { down = false; await pullState(); continue; }   // may be a different board now
       if (!b.idle) take(b);
-      else { S.listening = b.listening; S.quiet = b.quiet; presence(); }
+      else { S.listening = b.listening; S.quiet = b.quiet; S.call = b.call; S.typing = b.typing; presence(); dlgR(); renderDM(); }
     } catch (e) {
       down = true;
       netBad('Lost the table server. Nothing you do is reaching her.');
@@ -83,7 +82,7 @@ function presence() {
   if (down || !S) return;
   const quiet = S.status === 'open' && myTurn() && !S.listening;
   if (!quiet) quietSince = 0; else if (!quietSince) quietSince = Date.now();
-  const off = quiet && Date.now() - quietSince > 30000, away = off && S.quiet > 300;
+  const off = quiet && Date.now() - quietSince > 30000, away = off && S.quiet > 300 && !(S.call&&(S.call.on||S.call.auto));
   if (S.stage === 'tavern') return;
   conn.textContent = S.status !== 'open' ? '🏁 finished' : away ? '🕯️ SnarkGirl is away' : off ? '🕯️ SnarkGirl is thinking' : '● table live';
   conn.className = 'pill ' + (away ? 'off' : 'wt');
@@ -121,7 +120,7 @@ function toggleSfx(){ SFX=!SFX; localStorage.setItem('delve_sfx', SFX?'1':'0');
   if(SFX) beep('banter'); T(SFX?'🔊 Sound on.':'🔇 Muted.'); }
 
 /* ===================== refs: monsters, people, #file:line ===================== */
-const ALIAS = {sg:'sg',snarkgirl:'sg',dm:'sg',all:'all',party:'all',everyone:'all'};
+const ALIAS = {sg:'sg',snarkgirl:'sg',dm:'sg',all:'all',everyone:'all'};
 const whoIs = w => ALIAS[w] || ((S.party||[]).some(p=>p.id===w&&w!=='hand') ? w : null);
 const nameOf = k => k==='sg' ? {ic:'🕯️',n:'SnarkGirl',col:'#ff6b9d'}
                   : k==='all' ? {ic:'👥',n:'everyone',col:'#9b90b4'} : (P()[k]||{ic:'?',n:k,col:'#888'});
@@ -132,6 +131,8 @@ function idxOfLine(file,n){ const F=(S.files||{})[file]; if(!F) return null;
 function chipMentions(t){ return esc(t).replace(/@([a-z]+)/gi,(m,w)=>{ const k=whoIs(w.toLowerCase());
   if(!k) return m; const p=nameOf(k);
   return `<span class="ment" style="background:${p.col}22;color:${p.col}">@${p.n}</span>`; }); }
+const ticks = html => html.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+const links = html => html.replace(/https:\/\/[^\s<]+[^\s<.,;:!?)]/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
 function chipRefs(html){ return html.replace(/#([A-Za-z0-9._-]+)(?::(\d+))?/g,(m,f,n)=>{
   const full=fileByShort(f); if(!full) return m;
   return `<span class="fref" onclick="gotoRef(${jsq(full)},${n||'null'})">#${f}${n?':'+n:''}</span>`; }); }
@@ -145,7 +146,7 @@ function linkify(t){ return chipRefs(String(t).replace(/\[\[(m|p|file):([^|\]]+)
 function gotoRef(file,n){ go(file); if(n!=null){ const i=idxOfLine(file,n);
   if(i!==null) setTimeout(()=>flash(i),120); else T('Line '+n+' is not in this diff.'); } }
 function refGo(k,id){ tipOff();
-  if(k==='m'){ const m=mon(id); if(!m) return; pane('mon'); sel=m.id; board(); go(m.file,m.id);
+  if(k==='m'){ const m=mon(id); if(!m) return; sel=m.id; board(); go(m.file,m.id);
     setTimeout(()=>{const c=document.querySelector('#board .fc.sel'); if(c)c.scrollIntoView({block:'center'});},60); }
   else if(k==='p') sheet(id); else go(id); }
 const hpbar = (m,w) => `<span class="hpb" style="width:${w||70}px"><i style="width:${m.max?Math.round(m.hp/m.max*100):0}%;background:${alive(m)?SEV[m.sev]:'#666'}"></i></span>`;
@@ -209,8 +210,18 @@ function flash(i){ const el=document.getElementById('L'+i); if(!el) return;
 function jumpPin(d){ if(!pins.length){T('Nothing in this room.');return}
   pi=(pi+d+pins.length)%pins.length; flash(pins[pi]); }
 
+const ring = ic => `<span class="ring"><svg viewBox="0 0 42 42" aria-hidden="true"><circle class="trk" cx="21" cy="21" r="18"/><circle class="arc" cx="21" cy="21" r="18"/></svg><span>${ic}</span></span>`;
+const secs = at => { const s=Math.max(0,Math.floor(Date.now()/1000-at)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); };
+const clock = at => `<time class="clk" data-at="${+at}">${secs(at)}</time>`;
+const sgDoing = () => { const x=(S.progress||[]).filter(p=>p.who==='sg').pop(); return x&&x.st==='run'?x.t:''; };
 function anno(){
-  code.querySelectorAll('.fnote').forEach(n=>n.remove());
+  code.querySelectorAll('.fnote,.judging').forEach(n=>n.remove());
+  (S.open||[]).filter(o=>o.kind==='raise'&&o.file===cur).forEach(o=>{
+    const host=document.getElementById('T'+o.idx)||document.getElementById('Ttop'); if(!host) return;
+    const d=document.createElement('div'); d.className='judging'; d.setAttribute('role','status');
+    d.innerHTML=`${ring('🕯️')}<div><b>${esc(sgDoing()||'SnarkGirl is looking at this')}</b> ${clock(o.at)}
+      <div class="jq">“${esc(o.text)}”</div></div>`;
+    host.appendChild(d); });
   code.querySelectorAll('.ln .g').forEach(g=>{ g.textContent=''; g.style.background=''; });
   (S.monsters||[]).filter(m=>m.file===cur).forEach(m=>{
     // no line in the diff: it goes on top of the room rather than nowhere
@@ -236,7 +247,7 @@ function anno(){
        <span style="opacity:.6">· click to expand</span></div>
       <div class="body"><div class="why">${esc(m.why)}</div><div class="ev">${esc(m.ev)}</div>
       ${m.cleared?`<div class="why">🌫️ ${esc(m.cleared)}</div>`:''}
-      ${takes(m)}${bouts(m,col)}
+      ${tests(m)}${takes(m)}${bouts(m,col)}
       <div class="btns">${btns(m)}</div></div>`;
     host.appendChild(d);
     const ln=document.getElementById('L'+m.line);
@@ -254,6 +265,7 @@ function bouts(m,col){ const h=boutsOf(m.id); if(!h.length) return '';
    everywhere: greyed out, with the reason on hover. The server still decides. */
 function actBtn(label, cost, js, cls){
   const why = S.status!=='open' ? 'This delve is finished.'
+            : auto() ? 'SnarkGirl is playing your turns. Turn Auto off to take over.'
             : !myTurn() ? 'The party is acting. Your turn is next.'
             : me().ap<cost ? `Costs ${cost} AP and you have ${me().ap}.` : '';
   return `<button class="${cls||''}" ${why?`disabled title="${why}"`:''} onclick="event.stopPropagation();${js}">${label}
@@ -263,18 +275,37 @@ function btns(m){
   if((verdictOf(m)||{}).v==='banished') return '';
   if(!alive(m)) return ask;
   const mine=(S.eng||{})[String(m.id)]==='hand', out=[];
-  if(cornered(m)) out.push(signersOf(m.id).hand ? '<span class="onrec">✋ you are on record</span>'
+  if(cornered(m)) out.push(signersOf(m.id).hand ? `<span class="onrec">${signersOf(m.id).hand==='auto'?'🤖 signed for you on auto':'✋ you are on record'}</span>`
                                                 : actBtn('⚖️ call it: is this really a bug?',0,`callPanel(${m.id})`,'callb'));
   else if(mine){
     out.push(m.hand ? actBtn('⚗️ run something at it',1,'openRun()','go')
                     : actBtn('🗡️ press the argument',1,`openAttack(${m.id})`,'go'));
     if(!m.hand) out.push(actBtn('🙋 ask for help',1,`askHelp(${m.id})`)); }
-  else if(!myFight()) out.push(actBtn('⚔️ engage, ends your turn',2,`act('engage',{monster:${m.id}})`,'go'));
+  else if(!myFight()) out.push(actBtn('⚔️ engage, ends your turn',2,`openAttack(${m.id},true)`,'go'));
+  if(!testOn(m)) out.push(actBtn((m.wants||[]).length?`🧪 test it, like ${m.wants.map(w=>nameOf(w).n).join(' and ')} said`:'🧪 test it, ends your turn',1,`openTest(${m.id})`,(m.wants||[]).length?'go':''));
   if(mine) out.push(actBtn('🏳️ flee',1,`act('flee',{monster:${m.id}})`), actBtn('🔥 banish',1,`banish(${m.id})`));
   return out.join('')+ask; }
+const testOn = m => (S.open||[]).find(o=>o.kind==='test'&&String(o.monster)===String(m.id));
+const TV2 = {real:['It happened','#ff8f8f'],false:['It did not happen','#7ddb8f'],unclear:['Not settled','#e8b44a']};
+const tests = m => { const o=testOn(m);
+  return (m.tests||[]).map(t=>`<div class="tst" style="--c:${TV2[t.verdict][1]}"><b>🧪 ${TV2[t.verdict][0]}</b> ${esc(t.how)}
+      ${(t.shots||[]).length?`<div class="shots">${t.shots.map(f=>`<a href="shots/${esc(f)}" target="_blank"><img src="shots/${esc(f)}" alt="Screenshot from the test"></a>`).join('')}</div>`:''}
+      ${t.cmd||t.out?`<details onclick="event.stopPropagation()"><summary>What was run</summary><pre>${esc([t.cmd&&'> '+t.cmd,t.out].filter(Boolean).join('\n\n'))}</pre></details>`:''}</div>`).join('')
+    +(o?`<div class="judging" role="status">${ring('🧪')}<div><b>${esc(sgDoing()||'Setting up the test')}</b> ${clock(o.at)}</div></div>`:''); };
+function openTest(id){ const m=mon(id); document.getElementById('sheet').innerHTML=`
+   <div class="h"><div class="av" style="background:#12302a;border-color:#2f6a56">🧪</div>
+    <div><div class="nm" style="color:#7ddb8f">Test it for real</div><div class="tg3">${esc(m.name)} · 1 AP</div></div></div>
+   <div class="bl" style="margin-top:10px">${esc(m.ttl)}</div>
+   ${m.settle?`<div class="bl" style="margin-top:8px;color:var(--dim)"><b>${(m.wants||[]).length?esc(m.wants.map(w=>nameOf(w).n).join(' and '))+' would do this:':'One way to find out:'}</b> ${esc(m.settle)}</div>`:''}
+   <textarea id="how" class="atkbox" placeholder="Leave it to SnarkGirl, or say how: open it in a browser, write a quick script, run the tests…"></textarea>
+   <div class="hintline">She picks the quickest way your machine allows: a script, a test, or the real app in a browser. This runs the PR author’s code here, in a throwaway copy. If it needs a VPN or a sign-in, she asks you first. <b>This ends your turn.</b> The party explores while it runs, and you get the result before your next one.</div>
+   <div style="display:flex;gap:7px;margin-top:10px">
+    <button class="cl" style="margin:0;background:#7ddb8f;color:#0b2213;border:0;font-weight:700" onclick="const h=document.getElementById('how').value.trim();closeSheet();act('test',{monster:${id},how:h})">Test it · 1 AP</button>
+    <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">never mind</button></div>`;
+  ov.classList.add('on'); setTimeout(()=>document.getElementById('how').focus(),60); }
 function banish(id){ const n=prompt('Banish: why is this not worth fixing?',''); if(n===null) return;
   act('banish',{monster:id,note:n}); }
-const STANCE={back:['👍','backs it','#7ddb8f'],refute:['🛑','disagrees','#ff8f8f'],build:['🧩','adds','#5ad8e0']};
+const STANCE={back:['👍','backs it','#7ddb8f'],refute:['🛑','disagrees','#ff8f8f'],build:['🧩','adds','#5ad8e0'],test:['🧪','says test it','#e8b44a']};
 const takes = m => (m.takes||[]).length ? `<div class="takes">`+m.takes.map(t=>{ const p=nameOf(t.who), x=STANCE[t.stance];
   return `<div class="tk"><b style="color:${p.col}">${p.ic} ${p.n}</b> <span style="color:${x[2]}">${x[0]} ${x[1]}</span> ${esc(t.text)}</div>`; }).join('')+`</div>` : '';
 const takeChips = m => (m.takes||[]).map(t=>`<span class="chip" title="${esc(nameOf(t.who).n+': '+t.text)}"
@@ -299,7 +330,7 @@ function board(){
       ${m.hand?'<span class="chip" style="background:#3a2d15;color:#e8b44a">✋only you</span>':''}
       ${m.st==='slain'?`<span class="chip" style="background:#1d3326;color:#7ddb8f">💀 ${sg} signed</span>`:''}
       ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled · no loss</span>':''}
-      ${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
+      ${testOn(m)?`<span class="chip" style="background:#12302a;color:#7ddb8f">🧪 testing ${clock(testOn(m).at)}</span>`:(m.tests||[]).length?`<span class="chip" style="background:#12302a;color:${TV2[m.tests.at(-1).verdict][1]}">🧪 ${TV2[m.tests.at(-1).verdict][0].toLowerCase()}</span>`:''}${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
       ${sel===m.id||cornered(m)||(S.eng||{})[String(m.id)]==='hand'&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
     + (ban.length?`<div class="banbox" onclick="this.classList.toggle('open')">
         🔥 <b>${ban.length} banished</b> — not worth fixing<span style="float:right;opacity:.6">show</span>
@@ -315,33 +346,54 @@ function renderBag(){
     : `<div class="empty2">Pack is empty. Monsters drop loot when they are <b>slain</b> — not when they flee.</div>`; }
 
 /* ===================== banter ===================== */
+/* Dots mean an answer really is being written. SnarkGirl hears everything said to
+   the table; a teammate hears what is said to them by name, and the server says
+   who is answering. If that fails, `later` says when they will. */
+const toSG = e => (e.to||[]).some(k=>k==='all'||k==='sg');
+const sgOwes = () => { if((S.call&&S.call.stuck)||S.status!=='open') return false;
+  if((S.open||[]).length || PEND.some(e=>e.pending&&toSG(e))) return true;
+  const L=S.log||[], i=L.findLastIndex(e=>e.who==='hand'&&e.msg&&toSG(e));
+  return i>=0 && !L.slice(i+1).some(e=>e.who==='sg'); };
+const testAsk = e => { const m=mon(e.test); if(!m) return '';
+  if(testOn(m)) return `<div class="offers"><span>🧪 testing now</span></div>`;
+  if(!alive(m)||!(m.wants||[]).length) return '';
+  return `<div class="offers">${actBtn('🧪 Test it',1,`openTest(${m.id})`)}</div>`; };
+const later = e => (S.mail||[]).filter(x=>x.id===e.msg&&!(S.typing||[]).includes(x.to)).map(x=>{ const p=nameOf(x.to);
+  const when = S.turn==='hand' ? 'will answer once you end your turn'
+    : S.phase==='huddle' ? 'is in the huddle, and will answer before your turn' : 'is out exploring, and will answer at the huddle';
+  return `<div class="later" style="--c:${p.col}">${p.ic} ${p.n} ${when}.</div>`; }).join('');
 function dlgR(){
-  const L=(S.log||[]).concat(PEND), box=document.getElementById('p-banter');
+  const L=(S.log||[]).concat(PEND), box=dlg;
   const follow = L.length!==dlgR.n || box.scrollHeight-box.scrollTop-box.clientHeight<60;
   dlgR.n=L.length;
   dlg.innerHTML = L.map(e=>{
     const who = e.who==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : nameOf(e.who);
     const body = e.kind==='turn'
-      ? `<div class="tx">${linkify(esc(e.one||e.text))}</div>
-         ${e.one&&e.text?`<div class="tx it">“${esc(e.text)}”</div>`:''}`
-      : `<div class="tx">${e.icon?e.icon+' ':''}${chipRefs(chipMentions(e.text||''))}</div>`;
+      ? `<div class="tx">${links(ticks(linkify(esc(e.one||e.text))))}</div>
+         ${e.one&&e.text?`<div class="tx it">“${links(ticks(esc(e.text)))}”</div>`:''}`
+      : `<div class="tx">${e.icon?e.icon+' ':''}${links(ticks(chipRefs(chipMentions(e.text||''))))}</div>`;
+    const ask = e.offers ? `<div class="offers">${e.offers.map((t,i)=> e.chosen==null
+        ? `<button onclick="this.closest('.offers').classList.add('sent');act('choose',{offer:${e.offer},pick:${i}})">${esc(t)}</button>`
+        : `<span class="${i===e.chosen?'yes':''}">${i===e.chosen?'✓ ':''}${esc(t)}</span>`).join('')}</div>` : '';
+    const doc = e.doc ? `<details class="doc" ${e.chosen==null?'open':''}><summary>Read it</summary><pre>${esc(e.doc)}</pre></details>` : '';
     const tag = e.pending ? '<span class="sending"><i></i><i></i><i></i> sending</span>'
               : e.failed  ? '<span class="failed">did not send</span>'
               : e.to ? `<span class="rm"> → ${(Array.isArray(e.to)?e.to:[e.to]).map(k=>nameOf(k).n).join(', ')}</span>` : '';
     return `<div class="msg ${e.pending?'pending':''} ${e.failed?'failed':''}">
       <div class="av" style="background:${who.col}1a">${who.ic}</div><div class="bd">
-      <div class="nm" style="color:${who.col}">${who.n}<span class="rm"> R${e.round}${e.room?' · '+esc(e.room):''}</span>${tag}</div>
-      ${body}</div></div>`; }).join('')
-    + [...TYPING].map(k=>{ const p=nameOf(k);
+      <div class="nm" style="color:${who.col}">${who.n}${e.auto?'<span class="autot" title="SnarkGirl played this for you">🤖 auto</span>':''}<span class="rm"> R${e.round}${e.room?' · '+esc(e.room):''}</span>${tag}</div>
+      ${body}${e.msg?later(e):''}${doc}${ask}${e.test?testAsk(e):''}</div></div>`; }).join('')
+    + [...(S.typing||[]),...(sgOwes()?['sg']:[])].map(k=>{ const p=nameOf(k);
         return `<div class="msg typing"><div class="av" style="background:${p.col}1a">${p.ic}</div>
           <div class="bd"><div class="nm" style="color:${p.col}">${p.n}</div>
           <div class="bub"><i></i><i></i><i></i></div></div></div>`; }).join('');
-  qn2.textContent = L.filter(e=>e.who==='hand').length || '';
+  if(document.getElementById('p-banter').classList.contains('on')||dlgR.read===undefined) dlgR.read=(S.log||[]).length;
+  qn2.textContent = Math.max(0,(S.log||[]).length-dlgR.read) || '';
   if(follow) scrollBanter(); }
-const scrollBanter = () => { const p=document.getElementById('p-banter');
-  if(p) requestAnimationFrame(()=>{ p.scrollTop=p.scrollHeight; }); };
+const scrollBanter = () => requestAnimationFrame(()=>{ dlg.scrollTop=dlg.scrollHeight; });
 function pane(p){ document.querySelectorAll('.rt').forEach(b=>b.classList.toggle('on',b.dataset.p===p));
-  document.querySelectorAll('.pane').forEach(d=>d.classList.toggle('on',d.id==='p-'+p)); }
+  document.querySelectorAll('.pane').forEach(d=>d.classList.toggle('on',d.id==='p-'+p));
+  if(p==='banter'&&S){ dlgR(); scrollBanter(); } }
 
 /* ===================== the strip: narration, or who is doing what ===================== */
 const ref = m => `[[m:${m.id}|${esc(m.name)}]]`;
@@ -367,27 +419,56 @@ function narrate(){
   else if(!up.length) bits.push('Nothing is standing. Go read something and raise what you find, or finish here.');
   bits.push(`<span class="tally">${n('slain')} slain · ${n('fled')} fled · ${up.length} standing</span>`);
   return bits.join(' '); }
+/* Nobody on the line and nothing written for a while: say so, rather than
+   animating at a player who is waiting on a session that has ended. */
+const stalled = () => !!(S.call && S.call.stuck) && !S.call.on;
+async function callHer(){ document.querySelectorAll('.callher').forEach(b=>{ b.disabled=true; b.textContent='Calling…'; });
+  const x=await send1('call',{}); if(x.refused){ refuse(x.refused); renderDM(); return; } take(x.board); renderDM(); }
+function gone(){ const c=S.call||{};
+  return `<div class="ph stall" role="alert"><div><b>${c.why?'She came back, and then dropped again.':'Nobody is running the table.'}</b>
+    ${c.why?`<code>${esc(c.why)}</code>`:'The SnarkGirl in your terminal has gone quiet.'}
+    ${c.can?`<span class="hintline">This starts ${c.can==='claude'?'Claude Code':'Copilot'} in the background, on your account. After this, the table calls her by itself.</span>`
+           :`<span class="hintline">In your terminal, tell her: resume the delve for #${S.pr.number}</span>`}</div>
+    ${c.can?`<button class="callher" onclick="callHer()">🕯️ Bring her back</button>`:''}</div>`; }
 function lanes(){
   const P0=S.phase==='huddle'
     ? ['The huddle','Everyone has heard everyone. Now they argue about it.']
     : ['The party has scattered','All at once, and nobody can see what the others found yet.'];
-  const lane=p=>{ const mine=(S.progress||[]).filter(x=>x.who===p.id), last=mine[mine.length-1];
-    const run=last&&last.st==='run';
-    return `<div class="lane ${run?'run':last?'done':''}" style="--c:${p.col}"><span class="li2">${p.ic}</span>
-      <div><b>${p.n}</b><span>${last?esc(last.t):'getting ready'}${run?'<span class="dots"></span>':last?' ✓':''}</span></div></div>`; };
-  const sg=(S.progress||[]).filter(x=>x.who==='sg').pop();
-  return `<div class="ph"><b>${P0[0]}</b> ${sg?esc(sg.t):P0[1]}</div>
-    <div class="lanes">${(S.party||[]).filter(p=>p.id!=='hand').map(lane).join('')}</div>`; }
+  const lane=p=>{ const mine=(S.progress||[]).filter(x=>x.who===p.id), last=mine[mine.length-1], prev=mine[mine.length-2];
+    const run=last&&last.st==='run', back=last&&!run;
+    return `<div class="lane ${run?'run':back?'done':''}" style="--c:${p.col}">${run&&!renderDM.stall?ring(p.ic):`<span class="ring"><span>${p.ic}</span></span>`}
+      <div><b>${p.n}</b> ${run?clock(mine[0].at)+(p.limit?` <span class="clk2">of ${Math.floor(p.limit/60)}:${String(Math.round(p.limit%60)).padStart(2,'0')}</span>`:''):''}<span class="now2">${last?esc(last.t)+(back?' ✓':''):'packing their bag'}</span>
+      ${run&&prev?`<span class="was">✓ ${esc(prev.t)}</span>`:''}</div></div>`; };
+  const crew=(S.party||[]).filter(p=>p.id!=='hand'), out=new Set((S.progress||[]).filter(x=>x.st==='run').map(x=>x.who));
+  const working=crew.filter(p=>out.has(p.id)).length;
+  const head=renderDM.stall
+    ? gone()
+    : `<div class="ph"><b>${P0[0]}</b> ${esc(sgDoing())||P0[1]} ${working?`<span class="cntw">${working} of ${crew.length} still working</span>`:''}</div><div class="sweep" aria-hidden="true"><i></i></div>`;
+  return head+`<div class="lanes">${crew.map(lane).join('')}</div>`; }
+const herTurn = () => `${ring('🕯️')}<div class="nar"><em>SnarkGirl is taking your turn.</em> ${esc(sgDoing()||'Thinking about your next move')}<span class="dots"></span></div>`;
+function toggleAuto(){ if(auto()){ act('auto',{on:false}); return; }
+  document.getElementById('sheet').innerHTML=`
+   <div class="h"><div class="av" style="background:#2b2440;border-color:#6b5a9e">🤖</div>
+    <div><div class="nm">Auto</div><div class="tg3">sit back and watch</div></div></div>
+   <div class="bl" style="margin-top:12px"><b>SnarkGirl plays your turns.</b> She picks fights, argues, tests things for real and signs, using your AP and your items. Everything she does in your seat is marked 🤖, and anything she signs says so in the review.</div>
+   <div class="bl" style="margin-top:9px"><b>She will not</b> finish the delve, post a review, file anything, or touch a shared or live system. Tests run the PR author’s code on this machine, in a throwaway copy.</div>
+   <div class="bl" style="margin-top:9px;color:var(--dim)">Turn it off whenever you like. She stops by herself when there is nothing left worth doing, or after 6 rounds.</div>
+   <div style="display:flex;gap:7px;margin-top:14px">
+    <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="closeSheet();act('auto',{on:true})">Let her play</button>
+    <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">never mind</button></div>`;
+  ov.classList.add('on'); }
 function renderDM(){
   const mine=myTurn(), m=me(), over=S.status==='finished';
   document.body.classList.toggle('theirs',!mine);
   document.body.classList.toggle('over',over);
-  dmhead.innerHTML=mine ? `<div class="av">🕯️</div><div class="nar">${linkify(narrate())}</div>` : over ? epilogue() : lanes();
+  renderDM.stall=stalled();
+  dmhead.innerHTML=mine ? (renderDM.stall?gone():'')+`<div class="av">🕯️</div><div class="nar">${linkify(narrate())}</div>` : over ? epilogue() : auto()&&S.turn==='hand' ? (renderDM.stall?gone():'')+herTurn() : lanes();
+  autob.hidden=over; autob.setAttribute('aria-checked',auto()); autob.classList.toggle('on',auto()); document.body.classList.toggle('auto',auto());
   apbar.innerHTML=`${'◆'.repeat(m.ap)}${'◇'.repeat(Math.max(0,m.apmax-m.ap))} <b>${m.ap}</b>/${m.apmax} AP · R${S.round}`;
   finb.hidden=over; finb.classList.toggle('glow',mine&&caveClear()); presence();
-  turnp.textContent=over?'finished':mine?'your turn':S.phase==='huddle'?'party huddle':'party acting';
+  turnp.textContent=over?'finished':mine?'your turn':auto()&&S.turn==='hand'?'your turn, on auto':S.phase==='huddle'?'party huddle':'party acting';
   turnp.className='turnpill '+(mine?'you':'them');
-  endb.disabled=!mine; endb.hidden=over; endb.textContent=mine?'⏭️ End turn':'⏳ Not your turn';
+  endb.disabled=!mine; endb.hidden=over; endb.textContent=mine?'⏭️ End turn':auto()?'🤖 On auto':'⏳ Not your turn';
   endb.title=mine?`You keep your ${m.ap} AP and gain 1 next round.`:'You can still steer from Banter.';
   runb.disabled=!mine||m.ap<1; runb.title=mine?'Run a command in the PR worktree. Only you can.':'The party is acting. Your turn is next.';
   document.querySelectorAll('.needturn').forEach(b=>{ b.disabled=!mine; });
@@ -403,7 +484,7 @@ const LINES=[
  {ic:'🔗',t:'This also touches…',h:'Connect it to another room. Only you can.'},
  {ic:'📐',t:'The contract says…',h:'Hold it against its own docs or tests.'},
  {ic:'🙅',t:'Actually, I think it’s fine because…',h:'Argue the DEFENCE. If you are right it flees — free.'}];
-function openAttack(id){ const m=mon(id); if(!m) return;
+function openAttack(id,opening){ const m=mon(id); if(!m) return;
   const col=alive(m)?SEV[m.sev]:'#8a8a8a';
   document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:${col}1a;border-color:${col}55">👾</div>
@@ -414,19 +495,19 @@ function openAttack(id){ const m=mon(id); if(!m) return;
    <div class="mbody"><b>Why it is here</b><p>${esc(m.why)}</p></div>
    <div class="mev">${esc(m.ev)}</div><div class="mfile">▣ ${esc(m.file)}${m.no?':'+m.no:''}</div>
    <div class="exh"><div class="exhl">The exchange so far</div>${bouts(m,col)||'<div class="bl" style="margin:0">Nothing has been said to it yet.</div>'}</div>
-   <div class="exhl" style="margin-top:14px">Your move</div>
+   <div class="exhl" style="margin-top:14px">${opening?'How do you open?':'Your move'}</div>
    <div class="atklines">${LINES.map((l,i)=>`<button class="atk" onclick="pickLine(${i})"><span>${l.ic}</span><b>${l.t}</b></button>`).join('')}</div>
    <textarea id="atk" class="atkbox" placeholder="…say it in your own words."></textarea>
-   <div class="hintline">It answers in the author’s voice and argues honestly. If its defence holds, it <b>flees</b> — and that costs you nothing.</div>
+   <div class="hintline">It answers in the author’s voice and argues honestly. If its defence holds, it <b>flees</b>, and you lose nothing.${opening?' <b>This ends your turn.</b> You get your answer before your next one, and the party may join in.':''}</div>
    <div style="display:flex;gap:7px;margin-top:10px">
-    <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="sendAttack(${id})">Press it · 1 AP</button>
+    <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="sendAttack(${id},${!!opening})">${opening?'Engage · 2 AP':'Press it · 1 AP'}</button>
     <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">back off</button></div>`;
   ov.classList.add('on'); setTimeout(()=>document.getElementById('atk').focus(),60); }
 function pickLine(i){ const t=document.getElementById('atk'); t.value=LINES[i].t.replace(/…$/,' ');
   document.getElementById('atk').focus(); }
-async function sendAttack(id){ const v=document.getElementById('atk').value.trim();
-  if(!v){T('Say something to it.');return} closeSheet();
-  await act('strike',{monster:id,claim:v}); }
+async function sendAttack(id,opening){ const v=document.getElementById('atk').value.trim();
+  if(!v){T('Say something to it.');return}
+  if(await act(opening?'engage':'strike',{monster:id,claim:v})) closeSheet(); }
 function askAbout(id){ const m=mon(id); qi.value='About '+m.name+' — '; pane('banter'); qi.focus(); }
 function askHelp(id){ const m=mon(id);
   document.getElementById('sheet').innerHTML=`
@@ -489,7 +570,7 @@ async function openFinish(){
   FIN={picks:new Set([...g.slain,...g.corn].map(m=>m.id)),tab:'review',busy:false};
   const row=m=>`<label class="fr"><input type="checkbox" ${FIN.picks.has(m.id)?'checked':''}
       onchange="this.checked?FIN.picks.add(${m.id}):FIN.picks.delete(${m.id});preview()">
-    <span><b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> ${esc(m.ttl)}</span></label>`;
+    <span><b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> ${esc(m.ttl)}${signersOf(m.id).hand==='auto'?' <span class="autot">🤖 signed on auto, have a look</span>':''}</span></label>`;
   const part=(t,ms,h)=>ms.length?`<div class="exhl">${t} (${ms.length})</div><div class="hintline" style="margin:0 0 4px">${h}</div>${ms.map(row).join('')}`:'';
   const d=dark(), posted=S.ending&&S.ending.url;
   document.getElementById('sheet').innerHTML=`<div class="fin">
@@ -539,7 +620,7 @@ function sheet(id){ const p=P()[id]; if(!p) return; const mx=20;
    <div class="sg">${(p.stats||[]).map(s=>`<div><span class="k">${s[0]}</span>
     <span class="bar"><i style="width:${(+s[1]||0)/mx*100}%;background:${p.col}"></i></span>
     <span class="v" style="color:${p.col}">${s[1]}</span></div>`).join('')}</div>
-   <div class="bl">${esc(p.blurb)}</div>${p.model?`<div class="rl">🧠 played by ${esc(p.model)}</div>`:''}<div class="rl">🎲 ${esc(p.roll||'not yet rolled')}</div>
+   <div class="bl">${esc(p.blurb)}</div>${p.id==='hand'?'':`<div class="rl">🧠 played by ${esc(p.model||'the same model as SnarkGirl')}</div>`}<div class="rl">🎲 ${esc(p.roll||'not yet rolled')}</div>
    <button class="cl" onclick="closeSheet()">close</button>`;
   ov.classList.add('on'); }
 function closeSheet(){ ov.classList.remove('on'); }
@@ -578,13 +659,16 @@ function killCmp(){ document.querySelectorAll('.cmp').forEach(c=>c.remove()); cl
 async function postRaise(a,b,ln){ const v=document.getElementById('cq').value.trim();
   if(!v){T('Say something first.');return}
   const F=S.files[cur], snip=F.lines.slice(a,b+1).map(l=>l.c).join('\n');
-  killCmp();
-  await act('raise',{file:cur,line:ln,claim:v,snip}); }
+  const b2=document.querySelector('.cmp .pri'); b2.disabled=true; b2.textContent='Sending…';
+  // the draft goes away only once she has it
+  if(await act('raise',{file:cur,line:ln,idx:b,claim:v,snip})) killCmp();
+  else { b2.disabled=false; b2.textContent='Try again · 1 AP'; } }
 
 /* ===================== chat ===================== */
 let mAct=-1;
 function mentionsIn(t){ const out=[]; const re=/@([a-z]+)/gi; let m;
-  while((m=re.exec(t))){ const k=whoIs(m[1].toLowerCase()); if(k&&!out.includes(k)) out.push(k); }
+  while((m=re.exec(t))){ if(m[1].toLowerCase()==='party'){ (S.party||[]).forEach(p=>{ if(p.id!=='hand'&&!out.includes(p.id)) out.push(p.id); }); continue; }
+    const k=whoIs(m[1].toLowerCase()); if(k&&!out.includes(k)) out.push(k); }
   return out.length?out:['all']; }
 function refUI(){ const v=qi.value,pos=qi.selectionStart,before=v.slice(0,pos);
   const m=/#([A-Za-z0-9._-]*)$/.exec(before), box=document.getElementById('mbox');
@@ -601,7 +685,7 @@ function mentionUI(){ if(refUI()) return;
   const m=/@([a-z]*)$/i.exec(before), box=document.getElementById('mbox');
   if(!m){ box.classList.remove('on'); mAct=-1; return; }
   const q=m[1].toLowerCase();
-  const opts=[['all','👥','everyone'],...(S.party||[]).filter(p=>p.id!=='hand').map(p=>[p.id,p.ic,p.n]),['sg','🕯️','SnarkGirl']]
+  const opts=[['party','👥','the whole party'],...(S.party||[]).filter(p=>p.id!=='hand').map(p=>[p.id,p.ic,p.n]),['sg','🕯️','SnarkGirl']]
     .filter(o=>o[2].toLowerCase().replace('the ','').startsWith(q)||o[0].startsWith(q));
   if(!opts.length){ box.classList.remove('on'); return; }
   if(mAct<0||mAct>=opts.length) mAct=0;
@@ -638,16 +722,10 @@ async function send(){ const v=qi.value.trim(); if(!v) return;
   const mine = {who:'hand', text:v, round:S.round, to, pending:true, key:Date.now()};
   PEND.push(mine); dlgR(); scrollBanter();
 
-  // and say who owes an answer
-  const who = to.includes('all') ? (S.party||[]).filter(p=>p.id!=='hand').map(p=>p.id).concat('sg')
-                                 : to.slice();
-  TYPING = new Set(who); typingAt = Date.now(); dlgR();
-
   const ok = await act(myTurn()?'say':'steer',{text:v,to,refs});
   mine.pending = false;
   mine.failed = !ok;
   if (ok) { PEND = PEND.filter(x => x !== mine); }   // the board now carries it
-  else { TYPING.clear(); }
   dlgR(); scrollBanter(); }
 
 /* ===================== combat beats ===================== */
@@ -664,13 +742,13 @@ async function playBeat(e){
   if(e.beat==='hit' || composing()){ beep(e.beat); if(e.beat!=='flee') shake();
     T(e.beat==='hit' ? `${nameOf(e.who).n} hits ${m.name} for ${e.dmg}` : `${m.name}: ${stLabel(m)}`);
     await sleep(500); return; }
-  pane('mon'); sel=m.id; board(); go(m.file,m.id); await sleep(240);
+  sel=m.id; board(); go(m.file,m.id); await sleep(240);
   const kind=e.beat;
   fx.classList.add('on'); fx.innerHTML=`<div class="vig ${kind}"></div>`;
   beep(kind);
   if(kind==='kill') shake();
   await sleep(200);
-  const col = kind==='kill'?'#ff6b6b' : '#9b90b4', word = kind==='kill'?'SLAIN' : 'FLED';
+  const col = kind==='kill'?'#ff6b6b' : '#9b90b4', word = kind==='kill'?'Slain' : 'Fled';   // blackletter capitals are unreadable
   const who=nameOf(e.who);
   const sub = kind==='kill' ? `${who.ic} ${who.n} lands the killing blow · ${Object.keys(signersOf(m.id)).length} signed`
             : 'It was never there. No kill, <b style="color:#7ddb8f">no loss</b> — the room is just empty now.';
@@ -703,7 +781,6 @@ function renderAll(){
   if(lastLog===null) lastLog=L.length;          // opening the page is not news
   if(L.length>lastLog){
     const fresh=L.slice(lastLog); lastLog=L.length;
-    fresh.forEach(e=>{ if(e.who && e.who!=='hand') TYPING.delete(e.who); });
     if(fresh.some(e=>e.who!=='hand')) beep('banter');
     fresh.filter(e=>e.beat).forEach(e=>{ BEATS=BEATS.then(()=>playBeat(e)).catch(()=>{}); }); }
   if(lastTurn==='party'&&S.turn==='hand') beep('turn');
@@ -725,6 +802,12 @@ document.addEventListener('keydown',e=>{
 });
 
 document.addEventListener('pointerdown',()=>{ const c=ac(); if(c&&c.state==='suspended') c.resume(); },{once:true});
-setInterval(()=>{ if(TYPING.size && Date.now()-typingAt > 180000){ TYPING.clear(); dlgR(); } }, 5000);
 setInterval(presence, 5000);
+setInterval(()=>{ document.querySelectorAll('.clk').forEach(c=>{ c.textContent=secs(+c.dataset.at); });
+ }, 1000);
+/* Stay at the newest message when anything changes size (fonts arriving, the
+   strip growing), unless the reader has scrolled up to read. */
+(function(){ const p=dlg; let stick=true;
+  p.addEventListener('scroll',()=>{ stick=p.scrollHeight-p.scrollTop-p.clientHeight<60; });
+  const ro=new ResizeObserver(()=>{ if(stick) p.scrollTop=p.scrollHeight; }); ro.observe(p); if(document.fonts) document.fonts.ready.then(()=>{ if(stick) p.scrollTop=p.scrollHeight; }); })();
 pullState().then(events);

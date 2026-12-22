@@ -10,8 +10,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import board as B
 import cave
+import crew
 import delve
 import ending
+import lab
+import keeper
 import party as P
 
 F = 'src/Foo.cs'
@@ -38,6 +41,8 @@ def monster(**kw):
 
 
 def do(st, kind, **kw):
+    if kind == 'engage':
+        kw.setdefault('claim', 'is this right?')
     return B.apply(st, dict(kind=kind, **kw))
 
 
@@ -61,6 +66,7 @@ class Rules(unittest.TestCase):
 
     def test_engage_refusals(self):
         st = table()
+        self.refused('Open with something', do, st, 'engage', monster=1, claim=' ')
         B.hand(st)['ap'] = 1
         self.refused('costs 2 AP', do, st, 'engage', monster=1)
         B.hand(st)['ap'] = 5
@@ -122,7 +128,6 @@ class Rules(unittest.TestCase):
         st = table()
         do(st, 'engage', monster=1)
         st['turn'] = 'hand'
-        do(st, 'strike', monster=1, claim='could this overflow?')
         self.refused('owes the Hand', B.hand_back, st)
         B.damage(st, 1, 1, 'delver', 'mine', 'no')
         self.assertIsNone(st['bouts']['1'][0]['defence'], 'a teammate must not take the reply')
@@ -216,6 +221,148 @@ class Huddle(unittest.TestCase):
 QUEST = {'name': 'The Q', 'what': 'a', 'why': 'b', 'pools': {'solid': [{'model': 'm1', 'label': 'M1'}, {'model': 'm2', 'label': 'M2'}]}}
 
 
+class Waiting(unittest.TestCase):
+    refused = Rules.refused
+
+    def test_a_teammate_asked_by_name_has_to_answer(self):
+        st = table()
+        do(st, 'say', text='all good?', to=['all'])
+        self.assertEqual(st['mail'], [], 'SnarkGirl answers for the table')
+        do(st, 'say', text='why there?', to=['ranger', 'sg'])
+        st['turn'] = 'party'
+        self.refused('The Ranger, to "why there?"', B.hand_back, st)
+        p = B.member(st, 'ranger')
+        st['pr']['worktree'] = 'w'
+        for again in (False, True):
+            self.assertIn('why there?', crew.brief(st, p, 'go', again))
+        self.assertNotIn('why there?', crew.brief(st, B.member(st, 'oracle'), 'go', False))
+
+    def test_a_raise_stays_open_until_it_is_ruled_on(self):
+        st = table()
+        do(st, 'raise', file=F, line=11, idx=1, claim='odd')
+        self.assertEqual([(o['id'], o['idx']) for o in st['open']], [(1, 1)])
+        st['turn'] = 'party'
+        self.refused('Still waiting on you: #1 raise', B.hand_back, st)
+        B.add_monster(st, monster(by='delver'))
+        self.assertTrue(st['open'], "a teammate's finding is not a ruling")
+        B.add_monster(st, monster(by='hand'))
+        self.assertFalse(st['open'])
+
+    def test_with_two_open_she_has_to_say_which(self):
+        st = table()
+        do(st, 'raise', file=F, claim='a')
+        do(st, 'run', cmd='make')
+        B.settle(st)
+        self.assertEqual(len(st['open']), 2)
+        self.refused('Nothing with the id 9', B.settle, st, 9)
+        B.settle(st, 1)
+        self.assertEqual([o['kind'] for o in st['open']], ['run'])
+
+    def test_a_question_is_answered_once_on_any_turn(self):
+        st = table()
+        e = B.note(st, 'sg', 'Want a ticket?')
+        B.ask(st, e, ['Draft it', 'No'])
+        st['turn'] = 'party'
+        self.refused('not asking', do, st, 'choose', offer=7, pick=0)
+        self.refused('not one of', do, st, 'choose', offer=1, pick=2)
+        do(st, 'choose', offer=1, pick=0)
+        a = st['actions'][-1]
+        self.assertEqual((a['text'], a['about'], e['chosen']), ('Draft it', 'Want a ticket?', 0))
+        self.refused('already answered', do, st, 'choose', offer=1, pick=1)
+
+
+class Auto(unittest.TestCase):
+    refused = Rules.refused
+
+    def test_she_plays_by_the_same_rules_and_leaves_her_mark(self):
+        st = table()
+        self.refused('Auto is off', B.play, st, 'endturn')
+        do(st, 'auto', on=True)
+        self.refused('Turn Auto off', do, st, 'engage', monster=1)
+        do(st, 'say', text='go on then')
+        for kind, kw in (('run', {'cmd': 'x'}), ('choose', {'offer': 1, 'pick': 0}), ('auto', {'on': False}), ('say', {'text': 'x'})):
+            self.refused('Not on auto', B.play, st, kind, **kw)
+        B.play(st, 'engage', monster=1, claim='hm?')
+        self.assertTrue(st['log'][-1]['auto'])
+        self.assertEqual((st['turn'], B.hand(st)['ap']), ('party', 4))
+        self.refused('not your turn', B.play, st, 'endturn')
+        B.damage(st, 1, 2, 'hand', defence='fine')
+        B.hand_back(st)
+        B.play(st, 'call', monster=1)
+        self.assertEqual(st['sign']['1'], {'hand': 'auto'})
+        B.sign(st, 1, 'oracle')
+        B.sign(st, 1, 'sg')
+        B.slay(st, 1, 'sg')
+        self.assertIn('The Hand (on auto)', ending.report(st))
+
+    def test_the_hand_can_take_over_and_she_cannot_go_on_forever(self):
+        st = table()
+        do(st, 'auto', on=True)
+        for _ in range(B.AUTO_ROUNDS):
+            B.play(st, 'endturn')
+            B.hand_back(st)
+        self.refused('Rest', B.play, st, 'endturn')
+        do(st, 'auto', on=False)
+        self.refused('took their turns back', B.play, st, 'endturn')
+        do(st, 'auto', on=True)
+        B.rest(st, 'nothing left')
+        do(st, 'endturn')
+
+
+class Testing(unittest.TestCase):
+    refused = Rules.refused
+
+    def asked(self, **kw):
+        st = table(**kw)
+        do(st, 'test', monster=1, how='try it')
+        return st
+
+    def test_only_the_hand_can_order_one_and_it_takes_evidence(self):
+        st = table()
+        self.refused('did not ask', B.tested, st, 1, 'real', 'ran it', out='boom')
+        st = self.asked()
+        self.assertEqual((st['turn'], st['round'], st['eng']), ('party', 2, {}), 'it ends the turn, and needs no fight')
+        st['turn'] = 'hand'
+        self.refused('already being tested', do, st, 'test', monster=1)
+        self.refused('attach what it showed', B.tested, st, 1, 'real', 'ran it')
+        B.settle(st)
+        self.assertTrue(st['open'], 'talking does not end a test')
+        st['turn'] = 'party'
+        self.refused('Still waiting on you: #1 test', B.hand_back, st)
+
+    def test_a_teammate_can_call_for_one(self):
+        st = table()
+        do(st, 'endturn')
+        B.add_monster(st, monster(name='Fresh', by='ranger'))
+        B.huddle(st)
+        self.refused('Say how', B.propose, st, 2, 'oracle', '')
+        self.refused('not a teammate', B.propose, st, 2, 'hand', 'x')
+        B.propose(st, 2, 'ranger', 'run it')
+        self.refused('weighed in on Fresh', B.hand_back, st)          # calling for a test of your own is not a second opinion
+        B.propose(st, 2, 'oracle', 'run it twice', 'quicker than reading')
+        B.hand_back(st)
+        m = B.monster(st, 2)
+        self.assertEqual((m['settle'], m['wants'], m['hp']), ('run it twice', ['ranger', 'oracle'], 2))
+        self.assertIn('asked for a test', '\n'.join(ending.argument(st, m)))
+        do(st, 'test', monster=2)
+        self.refused('already being tested', B.propose, st, 2, 'oracle', 'again')
+        B.tested(st, 2, 'real', 'boom', out='x')
+        self.assertNotIn('wants', m)
+
+    def test_what_happened_outranks_the_argument(self):
+        st = self.asked(hand=1)
+        B.tested(st, 1, 'real', 'the page went blank', out='TypeError')
+        self.assertTrue(B.cornered(st['monsters'][0]))
+        self.assertIn('**Tested** (reproduced) the page went blank', '\n'.join(ending.argument(st, st['monsters'][0])))
+        st = self.asked()
+        B.tested(st, 1, 'false', 'tried it ten ways', out='ok')
+        self.assertEqual((st['monsters'][0]['st'], st['open']), ('fled', []))
+        self.assertIn('tried it ten ways', ending.report(st))
+        st = self.asked()
+        B.tested(st, 1, 'unclear', 'needs a real account')
+        self.assertEqual(st['monsters'][0]['hp'], 2)
+
+
 class Tavern(unittest.TestCase):
     refused = Rules.refused
 
@@ -244,13 +391,16 @@ class Tavern(unittest.TestCase):
         self.assertEqual([p['id'] for p in st['party']], ['warden', 'bard', 'hand'])
         self.assertEqual((st['stage'], st['party'][0]['model']), ('delve', 'm1'))
         self.refused('already set out', go, 'delver')
+        self.assertEqual((st['round'], st['turn'], st['phase']), (1, 'party', 'scatter'), 'the party opens round 1')
+        B.hand_back(st)
         do(st, 'raise', file=F, claim='x')
+        do(st, 'endturn')
+        self.assertEqual((st['round'], st['turn']), (2, 'party'))
 
     def test_a_party_of_one_has_nobody_to_huddle_with(self):
         st = self.tavern()
         B.quest(st, dict(QUEST))
         do(st, 'depart', party=[{'id': 'delver', 'model': 'm1'}])
-        do(st, 'endturn')
         B.add_monster(st, monster(by='delver'))
         B.hand_back(st)
 
@@ -436,6 +586,33 @@ class Sessions(Home):
         self.assertEqual(git(self.clone, 'for-each-ref', 'refs/snarkdelve'), '')
         self.assertEqual(git(self.clone, 'status', '--short', '--branch'), branch, 'the clone is untouched')
 
+    def test_the_lab_is_thrown_away_and_touches_nothing(self):
+        sid, _ = delve.new(7, self.clone)
+        st = B.load(delve.board_path(sid))
+        tree, before = st['pr']['worktree'], git(self.clone, 'status', '--short', '--branch')
+        self.assertIn('PR head', lab.open_lab(st))
+        with open(os.path.join(lab.path(st), 'junk.txt'), 'w') as fh:
+            fh.write('x')
+        self.assertEqual(git(tree, 'status', '--short'), '')
+        origin = os.path.join(self.dir, 'origin')
+        git(origin, 'reset', '-q', '--hard', 'HEAD~1')
+        self.write(origin, 'one\nnot two\n')          # the base moves on, and disagrees
+        said = lab.open_lab(st, merged=True)
+        self.assertIn('WITH CONFLICTS', said)
+        self.assertIn('a.txt', said)
+        self.assertFalse(os.path.exists(os.path.join(lab.path(st), 'junk.txt')))
+        delve.remove(sid)
+        self.assertEqual(len(git(self.clone, 'worktree', 'list').split('\n')), 1)
+        self.assertEqual(git(self.clone, 'status', '--short', '--branch').split('...')[0], before.split('...')[0])
+
+    def test_a_repo_remembers_what_it_needs(self):
+        with self.assertRaises(B.Refused):
+            lab.remember('me/app', ['VPN'])
+        lab.remember('me/app', ['VPN=127.0.0.1:1'], start='make run')
+        lab.remember('me/app', url='http://localhost:1')
+        self.assertEqual(sorted(lab.setup('me/app')), ['needs', 'start', 'url'])
+        self.assertFalse(lab.reachable('127.0.0.1:1', 0.5))
+
     def test_a_failed_start_leaves_nothing_behind(self):
         with mock.patch.object(cave, 'build', side_effect=B.Refused('no')):
             self.refused('no', delve.new, 7, self.clone)
@@ -479,6 +656,16 @@ class Ending(Home):
             self.assertEqual(ending.finish(sid)['url'], 'https://gh/1', 'saving again keeps the link')
             self.assertEqual(send.call_count, 1)
 
+    def test_somebody_elses_server_is_left_alone(self):
+        for body in (b'{"ok": true}', b'[1]', b'hello', b'{"app": "delve", "stamp": 1}'):
+            r = mock.MagicMock()
+            r.__enter__.return_value.read.return_value = body
+            with mock.patch.object(delve.urllib.request, 'urlopen', return_value=r) as opened:
+                self.assertEqual(bool(delve.health()), b'delve' in body)
+                if b'delve' not in body:
+                    self.assertFalse(delve.stop())
+                    self.assertTrue(all('/stop' not in str(c) for c in opened.call_args_list))
+
     def test_find_needs_to_be_sure(self):
         self.put('me-app-1')
         self.assertEqual(delve.find(), 'me-app-1')
@@ -487,6 +674,170 @@ class Ending(Home):
             with self.assertRaises(B.Refused):
                 delve.find(ref)
         self.assertEqual(delve.find('me-lib-1'), 'me-lib-1')
+
+
+class Keeper(Home):
+    """Calling her back, with a stand-in for the agent CLI."""
+
+    def setUp(self):
+        super().setUp()
+        self.sid = self.put()
+        self.path = delve.board_path(self.sid)
+        keeper.CALLS.clear()
+        fake = os.path.join(self.dir, 'fake.py')
+        with open(fake, 'w') as fh:
+            fh.write("import os,subprocess,sys\n"
+                     "d=os.environ['PATH'].split(os.pathsep)[0]\n"
+                     "import json; m=os.path.join(os.path.dirname(d),'moves.json')\n"
+                     "json.dump([['say','sg','back & \"ready\" %PATH%']],open(m,'w'))\n"
+                     "c=['pwsh','-NoProfile','-File',os.path.join(d,'delvedm.ps1')] if os.name=='nt' else [os.path.join(d,'delvedm')]\n"
+                     "sys.exit(subprocess.call(c+['do',m]))\n")
+        for name, val in (('cli', lambda st: ('claude', 'x')),
+                          ('command', lambda n, p, st, sid, prompt: ([sys.executable, fake], prompt))):
+            p = mock.patch.object(keeper, name, val)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def age(self, **kw):
+        """Edit the board so it looks like nothing has happened for ten minutes."""
+        with B.transaction(self.path) as st:
+            st.update(kw)
+        with open(self.path, encoding='utf-8') as fh:
+            st = json.load(fh)
+        st['at'] -= 600
+        with open(self.path, 'w', encoding='utf-8') as fh:
+            json.dump(st, fh)
+        return st
+
+    def test_she_plays_a_move_through_the_wrapper(self):
+        self.age(turn='party')
+        keeper.call(self.sid)
+        with self.assertRaises(B.Refused):
+            keeper.call(self.sid)
+        self.assertEqual(keeper.CALLS[self.sid]['proc'].wait(20), 0, keeper.tail(self.sid))
+        st = B.load(self.path)
+        self.assertEqual(st['log'][-1]['text'], 'back & "ready" %PATH%')
+        self.assertTrue(st['keeper'])
+
+    def test_stuck_only_when_something_is_waiting_and_nobody_is_there(self):
+        stuck = lambda st, quiet=999: keeper.status(st, self.sid, quiet)['stuck']
+        self.assertFalse(stuck(self.age()), 'your move, nothing waiting')
+        st = self.age(turn='party')
+        self.assertTrue(stuck(st))
+        self.assertFalse(stuck(st, quiet=1), 'she is on the line')
+        self.assertFalse(stuck(dict(st, at=time.time())), 'she just moved')
+        self.assertFalse(stuck(dict(st, status='finished')))
+
+    def test_the_table_only_calls_by_itself_after_the_first_click(self):
+        with mock.patch.object(keeper, 'call') as call:
+            self.age(turn='party')
+            keeper.tick({})
+            call.assert_not_called()
+            self.age(keeper=True)
+            keeper.tick({self.sid: time.time()})
+            call.assert_not_called()
+            keeper.tick({})
+            call.assert_called_once()
+
+    def test_a_call_that_got_nowhere_is_not_repeated(self):
+        self.age(turn='party', keeper=True)
+        keeper.CALLS[self.sid] = {'proc': mock.Mock(poll=lambda: 1, returncode=1), 'at': time.time(), 'version': 1}
+        with mock.patch.object(keeper, 'call') as call:
+            keeper.tick({})
+            call.assert_not_called()
+
+    def test_do_is_moves_only_and_stops_at_a_refusal(self):
+        run = lambda moves: subprocess.run([sys.executable, os.path.join(HERE, 'dm.py'), 'do', json.dumps(moves)],
+                                           capture_output=True, text=True, env=dict(os.environ))
+        self.assertIn('only makes moves', run([['wake']]).stderr)
+        self.assertIn('valid JSON', run([['add-monster', '{oops']]).stderr)
+        self.assertIn('added #2', run([['add-monster', monster(why='two' + chr(10) + 'lines "quoted"')]]).stdout)
+        r = run([['say', 'sg', 'one'], ['sign', '1', '--by', 'hand'], ['say', 'sg', 'two']])
+        self.assertIn('Move 2 (sign)', r.stderr)
+        self.assertEqual(B.load(self.path)['log'][-1]['text'], 'one')
+
+
+class Crew(Home):
+    def test_they_go_together_and_remember_each_other(self):
+        sid = self.put()
+        with B.transaction(delve.board_path(sid)) as st:
+            st['pr']['worktree'] = self.dir
+        fake = os.path.join(self.dir, 'fake.py')
+        with open(fake, 'w') as fh:
+            fh.write("import sys; a=sys.argv; print(a[-2:] if '--session-id' in a else a[-1:], 'lane' in ' '.join(a))")
+        real = crew.copilot
+        with mock.patch.object(crew.shutil, 'which', return_value='copilot'), \
+                mock.patch.object(crew, 'copilot', lambda *a: [sys.executable, fake] + real(*a)[1:]):
+            one = crew.send(sid, ['oracle', 'ranger'], 'go')
+            two = crew.send(sid, ['ranger'], 'huddle')
+        self.assertEqual(set(one), {'oracle', 'ranger'})
+        session = one['ranger'].split("'")[3]
+        self.assertIn('--resume=' + session, two['ranger'])
+        self.assertNotIn(session, one['oracle'])
+        with self.assertRaises(B.Refused):
+            crew.send(sid, ['hand'], 'go')
+
+    def ask(self, code):
+        sid = self.put()
+        path = delve.board_path(sid)
+        with B.transaction(path) as st:
+            st['pr']['worktree'] = self.dir
+            act = {'kind': 'say', 'text': 'any luck?', 'to': ['ranger']}
+            B.apply(st, act)
+        seen = []
+        with mock.patch.object(crew, 'talk', lambda p, prompt, s, again, f: (
+                seen.append((prompt, s, again)) or [sys.executable, '-c', code], None)):
+            for n in range(2):
+                crew.answer_mail(dict(st, mail=[{'id': act['id'], 'to': 'ranger', 'text': 'any luck?'}]), sid, act)
+                self.assertEqual(crew.typing(sid), ['ranger'])
+                for _ in range(100):
+                    if not crew.typing(sid):
+                        break
+                    time.sleep(0.05)
+        time.sleep(0.2)
+        return B.load(path), seen
+
+    def test_a_teammate_answers_in_person_and_remembers(self):
+        st, seen = self.ask("print('A wall.')")
+        self.assertEqual([(e['who'], e['text']) for e in st['log'][-2:]], [('ranger', 'A wall.')] * 2)
+        self.assertEqual(st['mail'], [])
+        self.assertIn('THE PLAYER SAYS TO YOU: any luck?', seen[0][0])
+        self.assertIn('The Wyrm', seen[0][0])
+        self.assertEqual((seen[0][1], seen[1][2]), (seen[1][1], True), 'the same conversation')
+
+    def test_a_teammate_who_cannot_answer_keeps_the_message(self):
+        st, _ = self.ask("import sys; print('oops'); sys.exit(1)")
+        self.assertEqual([x['to'] for x in st['mail']], ['ranger'])
+        self.assertEqual(st['log'][-1]['who'], 'hand')
+
+    def test_a_missing_report_is_noticed(self):
+        self.assertTrue(crew.reported('blah {x} {"say": "hi", "findings": []}'))
+        self.assertFalse(crew.reported('Walking the {perimeter} now.'))
+
+    def test_ap_is_time(self):
+        self.assertEqual([crew.allowance({'ap': n}) for n in (0, 3, 6)], [180, 540, 1080])
+
+    def test_running_over_gets_one_last_call(self):
+        sid = self.put()
+        with B.transaction(delve.board_path(sid)) as st:
+            st['pr']['worktree'] = self.dir
+        late = "import sys,time; print('wandering', flush=True); time.sleep(0 if 'Time is up' in sys.argv[-1] else 60); print(sys.argv[-1])"
+        with mock.patch.object(crew, 'AT_LEAST', 1), mock.patch.object(crew, 'PER_AP', 0), \
+                mock.patch.object(crew.shutil, 'which', return_value='copilot'):
+            for answer, want in (('{"say": "here"}', '"here"'), ('still wandering', 'RAN OUT OF TIME')):
+                with mock.patch.object(crew, 'copilot', lambda path, prompt, *a: [
+                        sys.executable, '-c', late.replace('print(sys.argv[-1])', 'print(%r)' % answer), prompt]):
+                    t = time.time()
+                    self.assertIn(want, crew.send(sid, ['ranger'], 'answer in JSON')['ranger'])
+                    self.assertLess(time.time() - t, 20)
+
+    def test_the_pass_is_read_only(self):
+        argv = crew.copilot('copilot', 'p', '', 'lane', ['d'])
+        allowed = [b for a, b in zip(argv, argv[1:]) if a == '--allow-tool']
+        self.assertEqual(allowed[0], 'shell(lane:*)')
+        self.assertTrue(all(x[10:-1] in crew.READS for x in allowed[1:]), allowed)
+        self.assertEqual(argv[argv.index('--model') + 1], 'auto')
+        self.assertNotIn('--allow-all', ' '.join(argv))
 
 
 class Live(Home):
@@ -563,6 +914,17 @@ class Live(Home):
         self.assertEqual(self.get('events?since=%d' % v)['log'][-1]['text'], 'hey')
         self.assertLess(time.time() - t, 5)
         p.wait()
+
+    def test_auto_moves_do_not_wake_her_and_cannot_be_faked(self):
+        self.start()
+        self.post({'kind': 'auto', 'on': True})
+        self.assertIn('auto', self.dm('wake', '--once').stdout)
+        self.assertIn('refused', self.post({'kind': 'endturn', 'auto': True}))
+        self.assertIn('played endturn', self.dm('play', 'endturn').stdout)
+        self.post({'kind': 'steer', 'text': 'nice'})
+        out = self.dm('wake', '--once').stdout
+        self.assertIn('nice', out)
+        self.assertNotIn('endturn', out)
 
     def test_other_websites_cannot_act(self):
         self.start()

@@ -4,13 +4,16 @@
   GET  /sessions              the same, as JSON
   POST /remove                {id} throw a delve away
   POST /reopen                {id} keep playing a finished one
+  GET  /fonts/<file>          the two bundled faces
   GET  /health   POST /stop   used by delve.py
 
   GET  /d/<id>/               the board
   GET  /d/<id>/state          the whole board
   GET  /d/<id>/events?since=N LONG POLL: until version > N
+  GET  /d/<id>/shots/<file>   a screenshot from a test
   POST /d/<id>/act            one Hand action, through board.py's rules
   GET  /d/<id>/inbox?since=N  LONG POLL for SnarkGirl: until action id > N exists
+  POST /d/<id>/call           bring SnarkGirl back to an empty table
   POST /d/<id>/preview        {picks, note, event} what finishing would produce
   POST /d/<id>/finish         {picks, note, post} the ending
 
@@ -22,14 +25,17 @@ from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board as B
+import crew
 import delve
 import ending
+import keeper
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = delve.PORT
 STAMP = delve.stamp()
 PAGE_FILES = ('board.js', 'tavern.js', 'tavern.css')
-TYPES = {'.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8'}
+TYPES = {'.woff2': 'font/woff2', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+         '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif'}
 POLL_TIMEOUT = 25                # seconds before a long poll returns empty-handed
 HEARD = {}                       # session id -> when SnarkGirl was last on the line
 
@@ -75,7 +81,7 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def _file(self, name):
         with open(os.path.join(HERE, name), 'rb') as fh:
-            self._send(fh.read(), TYPES[os.path.splitext(name)[1]])
+            self._send(fh.read(), TYPES.get(os.path.splitext(name)[1], 'text/plain'))
 
     def _local(self):
         """Only our own pages may talk to the table.
@@ -100,7 +106,10 @@ class H(http.server.BaseHTTPRequestHandler):
     def _board(self, sid, st):
         """The board plus one live fact: is SnarkGirl actually at the table?"""
         quiet = time.time() - HEARD.get(sid, 0)
-        return dict(st, listening=quiet < 5, quiet=quiet)
+        out = dict(st, listening=quiet < 5, quiet=quiet, typing=crew.typing(sid))
+        if 'status' in st:
+            out['call'] = keeper.status(st, sid, quiet)
+        return out
 
     # ------------------------------------------------------------- GET
     def do_GET(self):
@@ -108,6 +117,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._json({'error': 'not from here'}, 403)
         sid, path, q = self._route()
         if sid is None:
+            if path.startswith('/fonts/') and path[7:] in os.listdir(os.path.join(HERE, 'fonts')):
+                return self._file(path[1:])
             if path == '/':
                 return self._file('lobby.html')
             if path == '/sessions':
@@ -122,6 +133,9 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._json({'error': 'no such delve'}, 404)
         if path == '':
             return self._file('board.html')
+        shots = os.path.join(delve.folder(sid), 'shots')
+        if path.startswith('shots/') and os.path.isdir(shots) and path[6:] in os.listdir(shots):
+            return self._file(os.path.join(shots, path[6:]))
         file = delve.board_path(sid)
         try:
             since = int((q.get('since') or ['-1'])[0])
@@ -133,10 +147,19 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self._json(self._board(sid, B.load(file)))
             if path == 'events':
                 st = wait_for(file, lambda st: st['version'] > since and st)
-                return self._json(self._board(sid, st or {'version': since, 'idle': True}))
+                return self._json(self._board(sid, st) if st else dict(
+                    idle=True, **{k: v for k, v in self._board(sid, B.load(file)).items()
+                                  if k in ('version', 'listening', 'quiet', 'call', 'at', 'typing')}))
             if path == 'inbox':
                 def new(st):
-                    return [a for a in st['actions'] if a['id'] > since]
+                    return [a for a in st['actions'] if a['id'] > since and not a.get('auto')]     # not her own moves on Auto
+                hers = 'keeper' in q
+                if keeper.running(sid) and not hers:
+                    # the called-back SnarkGirl has the table; the terminal one waits her turn
+                    end = time.time() + POLL_TIMEOUT
+                    while keeper.running(sid) and time.time() < end:
+                        time.sleep(0.5)
+                    return self._json({'actions': [], 'n': since})
                 stop = threading.Event()
 
                 def on_the_line():
@@ -180,9 +203,15 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self._json({'ok': True})
             file = delve.board_path(sid)
             if path == 'act':
+                msg.pop('auto', None)              # only dm.py plays on auto
                 with B.transaction(file) as st:
                     B.apply(st, msg)
+                if msg['kind'] in B.TALK:
+                    crew.answer_mail(st, sid, msg)
                 return self._json({'ok': True, 'board': self._board(sid, st)})
+            if path == 'call':
+                keeper.call(sid)
+                return self._json({'ok': True, 'board': self._board(sid, B.load(file))})
             if path == 'preview':
                 st = B.load(file)
                 return self._json({
@@ -214,5 +243,13 @@ if __name__ == '__main__':
         srv = Server(('127.0.0.1', PORT), H)
     except OSError as e:
         sys.exit('port %d is taken (%s). Set DELVE_PORT to use another.' % (PORT, e))
+    def watch():
+        while True:
+            time.sleep(3)
+            try:
+                keeper.tick(HEARD)
+            except (OSError, ValueError):
+                pass                       # a delve was removed mid-look; try again
+    threading.Thread(target=watch, daemon=True).start()
     with srv:
         srv.serve_forever()

@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     her pick. Where the host has several vendors, each teammate gets a
     different one.
   - The PR's real size decides the place, from a cellar to a dragon's lair.
+  - If the SnarkGirl in the terminal goes away, the player can bring her back
+    from the board, and the table calls her by itself after that.
+  - Her questions are buttons on the board, and anything waiting on her shows
+    what she is doing and for how long.
+  - Any finding can be tested for real, in a throwaway copy of the PR: a script,
+    a test, or the running app in a browser, with the screenshots on the board.
+  - Auto lets SnarkGirl play the player's turns while they watch. She cannot
+    finish, post or file, and what she signs is marked as signed on auto.
   - A lobby lists every delve. Start, resume, finish and remove them by asking
     SnarkGirl, or open and remove them in the browser.
   - Finishing previews the review, then saves it as markdown or posts it to the

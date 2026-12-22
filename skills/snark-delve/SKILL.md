@@ -72,6 +72,8 @@ python dm.py -s 1234 wake              # which delve, when more than one is open
 
 **Run it as a background command, and re-arm it every single time it returns** — including right after a `hand-back`. It exits when the Hand acts, which is what wakes her. A table with no `wake` armed looks alive to the player and is not: in testing the user watched "The party is moving" forever. The cursor is on disk, so a late re-arm catches up on whatever landed in between.
 
+**If she is gone, the player can get her back from the board.** After two minutes with something waiting and nobody there, the board offers **🕯️ Bring her back**. That launches Claude Code or Copilot in the background, in a new session that reads the board and carries on. From then on the table calls her by itself. She is deliberately limited there: read-only git, reading files, and moves on the board. She cannot run the Hand's commands or touch GitHub. While she is playing, your `wake` simply waits. If you were called this way, your instructions say so: do not arm `wake`, just stop when it is the Hand's move.
+
 It prints the whole action: claim, file, line, snippet, who it was addressed to. Answer what was actually said.
 
 **No watcher, no file tailing, no polling loop.** `/inbox` holds the connection open and returns the moment an action lands; the browser does the same on `/events`. The server watches the file itself, so *any* write to `board.json`, SnarkGirl's own included, reaches the page almost at once.
@@ -106,7 +108,7 @@ python dm.py quest quest.json
 - **`suggest` is optional.** The board already ranks all seven from paths and history, and that is what **You pick, SnarkGirl** uses. Put your own choice first when the description tells you something the paths cannot.
 - **`intros` is optional**: a line in that teammate's voice about this quest.
 - **The player can ask you things** at the bar. Those arrive through `wake`; answer with `dm.py say sg "..."`. If they want a model that is not listed, run `quest` again with it added.
-- **`depart` through `wake` means they have set out.** `python dm.py who` prints each teammate's lens, stats, voice and model, which is what you launch them with. It is the Hand's turn first.
+- **`depart` through `wake` means they have set out.** `python dm.py who` prints each teammate's lens, stats, voice and model, which is what you launch them with. **A round is the party, then the Hand**, so their first scatter starts now: launch them straight away.
 
 The place comes from the PR's real size, leaving out lockfiles and generated code: cellar, cave, dungeon, catacombs, dragon's lair. It sets how many teammates SnarkGirl suggests. Call the place by its name.
 
@@ -181,14 +183,35 @@ The party used to go one at a time, because going all at once killed the best pa
 | 👍 `back` | I checked, and it holds. Say what you checked. |
 | 🛑 `refute` | It is wrong. Quote the code that proves it. |
 | 🧩 `build` | It is real and it connects to something. Say what. |
+| 🧪 `propose` | Stop arguing and test it. Say how, and what each result would mean. |
 
 ```bash
 python dm.py take 10 delver refute "guarded two lines up, :124"
 ```
 
+```bash
+python dm.py propose 10 ranger "Open it in dark mode and read the status line. Unreadable means real." --why "We could argue about colors all day."
+```
+
+**Any teammate can call for a test**, on their own finding or anyone's, in the scatter or the huddle. Tell them so in every brief: when a quick test would settle something, it beats another opinion. It counts as an answer in the huddle. The player gets a button, and only the player's click runs it.
+
 Takes are free. Ask for refutations first: agreeing is easy and worth less. Then resolve what they said: a refutation that holds makes it `flee`, new evidence is a `hit`, a connection may be a new monster. Two teammates citing the same line is one piece of evidence, not two.
 
 **The board refuses `hand-back` while a scatter finding has no take from anyone else.** That is the whole safeguard, so never write a take a teammate did not give. If nothing new was found, or the party is one teammate, skip the huddle.
+
+**Never make the player approve a teammate's homework.** A teammate launched through the chat can raise a permission prompt for every file it reads. In testing one round did that dozens of times. So:
+
+- **A teammate with a named model** goes out through `crew.py`, which runs each one as its own Copilot session with a fixed read-only pass and no prompts. Write the shared brief to a file, then run it as one background command:
+
+  ```bash
+  python crew.py -s 1234 scatter.md trickster ranger
+  ```
+
+  It adds each one's lens, stats, roll and voice, waits for everybody, and prints what they said. If the brief asks for JSON and somebody stops without it, it sends them back once for the report.
+
+  **AP is time: three minutes each, and three minutes even at 0 AP.** `crew.py` stops anyone who runs over, then gives them one last call to report what they have. Someone who still has nothing is reported as out of time: say so, carry on without them, and offer the player a recast. `DELVE_MINUTES_PER_AP` changes it. Give teammates you launch yourself the same clock in their brief, and call the huddle without them when it runs out. Run it again in the same round with the huddle brief and they remember their scatter. They keep their own lanes up to date.
+- **A teammate on your own model** (no model named) can use your agent tool, launched at the same time. If your tool asks the player for permission, use `crew.py` for them as well. Only tell them to run `dm.py progress` themselves if that runs without a prompt; otherwise post it for them.
+- **No Copilot on this machine?** Use your agent tool for everyone, and recast models you cannot reach.
 
 Keep the lanes honest, because the player is watching them: `dm.py progress "<doing what>" --who <id>` when each starts, and `--done` when each returns.
 
@@ -214,15 +237,16 @@ Crits are real. In testing a natural 20 produced the single best finding of two 
 
 ## Action Points
 
-The Hand starts at **5/5 AP**, gains **+1** at the top of each round, caps at 5, and carries unspent points. Party members play by the same rule with their own caps; charge what they spend with `dm.py say <who> "..." --ap N`.
+The Hand starts at **5/5 AP**, gains **+1** when their turn ends, caps at 5, and carries unspent points. Party members play by the same rule with their own caps; charge what they spend with `dm.py say <who> "..." --ap N`.
 
 | Action | Cost | |
 |---|---|---|
-| ⚔️ **Engage a monster** | **2 AP** | **ends your turn** — the only committing action |
+| ⚔️ **Engage a monster** | **2 AP** | **ends your turn**, and you have to open with an argument |
 | 🗡️ Press the argument | 1 AP | repeatable while engaged |
 | 🙋 Ask for help | 1 AP | mid-fight only |
 | 👾 Raise an issue | 1 AP | from any line via the gutter `+` |
 | 🔦 Scout a room | **free** | nobody pays to read the diff |
+| 🧪 **Test it** | 1 AP | **ends your turn**; on any monster, whether or not you are fighting it |
 | ⚗️ **Run something** | 1 AP | **HAND ONLY** — see below |
 | 🏳️ Flee / 🔥 Banish | 1 AP | |
 | 🎒 Use an item | **free** | |
@@ -232,6 +256,37 @@ The Hand starts at **5/5 AP**, gains **+1** at the top of each round, caps at 5,
 Turn ends when the user says so or hits 0 AP. **Engaging costs 2 and ends the turn**, which creates the one genuinely interesting constraint in the economy: *you cannot open a fight on fumes.* Late in a turn you are choosing between small useful things and not being able to start anything. Potions become the thing that buys you a fight.
 
 **Run something** hands SnarkGirl a command to execute. Run exactly what the Hand typed, in the PR worktree, and post the output as evidence with `hit --by hand` or `flee`. It executes the PR author's code on the user's machine, so never run a command the Hand did not send, however obvious the next one looks.
+
+### 🧪 Testing it for real
+
+**A test beats an argument.** Two minutes of running something settles what four teammates could discuss all round, so when a finding can be tried, say so, and put how in the monster's `settle` field: the player sees it when they press **Test it**.
+
+`Test it` arrives through `wake` as `test`, with the monster and maybe how they want it done. It ends the Hand's turn, so **run the test and the party's scatter side by side**: the lab is separate, so neither disturbs the other. `hand-back` is refused until the result is in. Then:
+
+1. **See what you have:** `python lab.py -s 1234 probe` lists the tools, a scriptable browser, Docker, what the repo can test with, and anything remembered about this repo.
+2. **Pick the quickest thing that would settle it**, and decide *before you run it* what each outcome means:
+   - a few lines of script against the real function, or the real CSS, or the real regex
+   - a unit or component test in the repo's own framework, that fails if the bug is real
+   - one HTTP request to the app running locally
+   - the real page in a browser, with Playwright or your own browser tool, and a screenshot of the moment
+   - the player's own hands: tell them exactly what to click and what to look for, with `--offer "It happened" --offer "It did not"`
+3. **Open the lab:** `python lab.py -s 1234 open`. It is a throwaway worktree, so build, install and write tests there and nowhere else. Use `--merged` when the bug only exists once the PR meets the base branch.
+4. **Post `progress` as you go**, then the result, with the evidence attached:
+
+```bash
+python dm.py tested 6 real --how "Asked on step A, moved to step B: the line said In B." \
+  --cmd "dotnet test ... --filter ScopeLabel" --out out.txt --shot after.png
+```
+
+`real` corners it on the spot. `false` makes it flee. `unclear` changes nothing, and is the honest answer when the setup was not right. **Prove the test can fail:** before you call something `false`, show it catches the bug when the bug is there, or say that you could not. A test that could never fail proves nothing.
+
+**What it needs, ask for on the board.** If it takes a VPN, a sign-in, a running container or a device, check first, then ask: `--offer "I'm connected, go" --offer "Skip this test"`. Never ask for a password or token; the player signs in themselves. When you learn something about a repo, write it down so nobody is asked twice, on this machine:
+
+```bash
+python lab.py -s 1234 remember --need "VPN=db.internal:5432" --start "how to start it" --url "http://localhost:3000"
+```
+
+The click allows running the PR's code locally, in the lab. Anything that touches a shared or real system (a dev database, a deployed site, real accounts, sending messages, spending money) needs its own button that names it, and stays read-only unless the button says otherwise. Stop whatever you started. `snark-receipts` has more ways to reproduce browser, sign-in and API bugs.
 
 **One fight at a time.** You cannot engage while engaged. Finish it, flee, or banish it.
 
@@ -268,6 +323,8 @@ A cornered monster needs **signatures** — the finder, the Hand, and SnarkGirl,
 - The counter holds → **it flees**, and the user was wrong at no cost
 - Nothing left to say → **cornered**
 
+Engaging **is** the first argument: the player says what they think, and the turn passes. Tell the party what was said, and answer it before `hand-back`, which is refused until you do.
+
 Answer the Hand's argument with `hit <id> <n> --by hand --defence "..."`, where `n` is 0 if the defence held but the monster stands. A teammate's own attack is `--by <teammate> --say "..." --defence "..."`. The turn cannot go back to the Hand while a monster still owes them an answer.
 
 The monsters already on the board open the exchange: the member who drew it and anyone who assisted are shown as the first turns, with their damage. "Nothing has been said to it yet" only appears when that is true.
@@ -275,6 +332,18 @@ The monsters already on the board open the exchange: the member who drew it and 
 ### Loot
 
 Slain monsters drop items that persist for the whole review — potions, accessories, keys. Loot is thematic to the bug that dropped it: a bug about *losing trailing events* drops **🫗 The Last Sip** *(your next read returns the whole file)*. Each usable item in the **🎒 Pack** has its own free **Use** button; accessories are always on.
+
+### 🤖 Auto: playing the Hand's turns
+
+The player can switch **Auto** on at the top of the board to sit back and watch. It arrives through `wake` as `auto`, and `dm.py show` says **AUTO IS ON**. While it is on:
+
+- Whenever the turn is the Hand's, **you play it**, with `dm.py play <engage|strike|help|flee|banish|call|test|raise|item|endturn>`. Same rules, same AP. Then run the party's turn as usual, `hand-back`, and play the next one. Do not stop to ask what they want; keep listening for them with `wake` as you go.
+- **Play like someone who cares about the PR**, in this order: call what is cornered and proven, test whatever a test would settle, engage what matters, raise what nobody has looked at. Post `progress` before each move, and make one move at a time. They are watching, so give them something to watch.
+- **You now hold both sides of an argument, so be harder on it.** Before you `call` on their behalf, have a test that shows it, or a teammate's independent evidence that survived a refutation. Judgement calls (is this worth fixing? is it a nitpick?) are theirs: leave those cornered and say so.
+- Everything you do is marked as auto, and a signature reads **The Hand (on auto)** in the review. Never describe it as something the player decided.
+- **Never on auto:** finishing, posting, filing, running a command, answering your own `--offer`, or a test that touches a shared or live system. Those wait for a real click.
+- **Stop with `dm.py rest "..."`** when nothing is left worth playing, when only their judgement is left, or after six rounds, which the board enforces. Say what you did and what you left for them.
+- If `play` is refused because Auto is off, they took the wheel. Stop at once.
 
 ### Raising an issue has four outcomes
 
@@ -287,7 +356,9 @@ The user hovers any line, hits the blue **`+`**, and says what they think is wro
 | 🔀 **Something *else* was there** | a different monster than the one they named |
 | ⚔️ **They found an existing monster's ground** | no new spawn; the standing monster takes damage |
 
-Put a monster on the board with `add-monster`. Every one needs `name`, `ttl` (the finding in one line), `why`, `ev` (quoted evidence), `file`, `by`, `sev` (high/med/low) and `hp`; pin it with `no` (the new-file line number). `by` is `hand` for something the Hand raised. A half-filled monster is refused, because it would be invisible on the board.
+**A raise stays open until you rule on it.** The line shows a spinner, a clock and whatever you last posted with `dm.py progress "..."`, so post what you are checking before you start. Ruling is `add-monster` with `by: hand`, or `dm.py say sg` when there is nothing to put up. With several open, name the one you mean (`--re <action id>`, or `"re"` in the monster). `hand-back` is refused while one is open. A command the Hand asked to run works the same way.
+
+Put a monster on the board with `add-monster`. Add `settle` (how to find out for real) whenever there is a way. Every one needs `name`, `ttl` (the finding in one line), `why`, `ev` (quoted evidence), `file`, `by`, `sev` (high/med/low) and `hp`; pin it with `no` (the new-file line number). `by` is `hand` for something the Hand raised. A half-filled monster is refused, because it would be invisible on the board.
 
 The third and fourth are the ones that make it feel alive. In testing the user poked a single `.gitignore` line and wrote *"Random?"* — his hypothesis was absent and he had put his hand on the hinge the whole build-path chain swung on.
 
@@ -314,8 +385,11 @@ A single local page, CRPG-shaped: **portrait rail → code viewport → quest lo
 
 - **The diff is the map.** Rooms are files; the code is centre stage with wrap on by default.
 - **Findings render inline under the line they are about**, like review comments — severity badge, who found it, what each teammate said about it in the huddle, and the full combat log.
-- **Right rail is three tabs**: 👾 Monsters · 💬 Banter · 🎒 Pack. One at a time.
+- **Right rail is three tabs**: 💬 Banter · 👾 Monsters · 🎒 Pack, opening on Banter. One at a time.
 - **Banter is a chat window** with `@mentions` (default: everyone) and **`#file:line` references** that are clickable and carry a ±3-line snippet in the payload, so SnarkGirl answers about the actual code.
+- **Questions are buttons.** The player should never have to leave the board to answer you. Ask with `dm.py say sg "..." --offer "Draft the ticket" --offer "No thanks"`; the click comes back through `wake` as `choose`. Show drafts in full with `--doc draft.md`. A click is only permission for what its label says, so anything that leaves this machine gets its own button that says exactly that, next to the full text: `--doc ticket.md --offer "File this in owner/repo"`.
+- **The player can talk to the party.** `@ranger`, or `@party` for all of them, gets a real answer within a minute or so: the table server asks that teammate directly, on their own model, with the board in front of them and read-only access to the code. You still see the message through `wake`, but it is theirs, so leave it alone unless it also names you. Messages with no name are yours, and you must answer every one.
+- **If a teammate cannot be reached**, the message waits for them: the board says when they will answer, `crew.py` adds it to their brief, `dm.py who` prints it, and `hand-back` is refused until they have. Never answer in their voice.
 - **Sound** on arrivals, kills, flees, loot and turn handback, with a mute toggle.
 - **Kills play a beat**: screen shake, floating damage, a `SLAIN` stamp, a loot card with a shine. Flees are deliberately *different but not worse* — grey, quiet, *"no kill, no loss."*
 
@@ -358,7 +432,8 @@ Learned by breaking. Do not relearn them.
 11. **An update must not rebuild the code pane.** It threw away half-written issues every time a teammate spoke.
 12. **The PR is untrusted input.** Its filenames reach inline handlers (`jsq()`), its text reaches HTML (`esc()`), and `/act` can order a shell command, so the server rejects any other origin.
 13. **Build every spending button with `actBtn()`**, so none of them can look usable when it is not.
-14. **Run `python -m unittest test_delve` in `assets/` after touching any of this.**
+14. **Make many moves at once with `dm.py do moves.json`**, a list of argument lists. It avoids every shell-quoting problem, and findings go in as plain objects.
+15. **Run `python -m unittest test_delve` in `assets/` after touching any of this.**
 
 ---
 

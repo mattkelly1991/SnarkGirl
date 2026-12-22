@@ -19,11 +19,12 @@ LOCK = threading.RLock()
 
 # ---------------------------------------------------------------- costs
 COST = {
-    'engage': 2,     # and ends your turn - the only committing action
+    'engage': 2,     # and ends your turn
     'strike': 1,
     'help': 1,
     'raise': 1,
     'run': 1,
+    'test': 1,       # and ends your turn - find out for real whether a monster is one
     'flee': 1,
     'banish': 1,
     'item': 0,       # free - loot is for when you need it
@@ -31,11 +32,17 @@ COST = {
     'endturn': 0,
     'say': 0,
     'steer': 0,
+    'auto': 0,       # let SnarkGirl take the Hand's turns, or stop her
+    'choose': 0,     # click an answer to something SnarkGirl asked
     'depart': 0,     # leave the tavern with a party
 }
-TURN_ENDERS = {'engage'}
+TURN_ENDERS = {'engage': 'engaged', 'test': 'testing'}      # and what the log calls it
 ALIVE = ('lurking', 'wounded')
 TALK = ('say', 'steer')
+# What SnarkGirl may do in the Hand's seat. Not `run` (their own words, on their
+# machine), not `choose` (answering her own questions), and never the ending.
+AUTO_MAY = ('engage', 'strike', 'help', 'flee', 'banish', 'call', 'test', 'raise', 'item', 'endturn')
+AUTO_ROUNDS = 6                  # then she stops and lets the Hand look
 SEVS = {'high': 'high', 'critical': 'high', 'med': 'med', 'medium': 'med',
         'major': 'med', 'low': 'low', 'minor': 'low'}
 STANCES = {'back': '\U0001F44D', 'refute': '\U0001F6D1', 'build': '\U0001F9E9'}
@@ -48,11 +55,13 @@ class Refused(Exception):
 
 def blank(pr=None):
     return {
-        'version': 0, 'status': 'open', 'ending': None, 'stage': 'delve',
+        'version': 0, 'status': 'open', 'keeper': False, 'auto': None, 'ending': None, 'stage': 'delve',
         'quest': None, 'tavern': None, 'place': None, 'round': 1, 'turn': 'hand', 'phase': None,
         'pr': pr or {}, 'rooms': [], 'files': {}, 'party': [], 'monsters': [],
         'items': {}, 'eng': {}, 'bouts': {}, 'verdicts': {}, 'sign': {},
         'log': [], 'actions': [], 'progress': [], 'visited': [], 'runs': [],
+        'mail': [],                        # what the Hand asked a teammate by name, unanswered
+        'open': [],                        # raises and runs still waiting on SnarkGirl
     }
 
 
@@ -233,9 +242,31 @@ def _check(st, act, kind):
 
     if st['status'] != 'open':
         raise Refused('This delve is finished. Reopen it to keep playing.')
+    if act.get('auto'):
+        if not st['auto']:
+            raise Refused('Auto is off. The Hand took their turns back.')
+        if kind not in AUTO_MAY:
+            raise Refused('Not on auto. That one is for the Hand: %s.' % kind)
+        if st['round'] - st['auto']['since'] >= AUTO_ROUNDS and kind in ('endturn', *TURN_ENDERS):
+            raise Refused('%d rounds on auto. Rest, and let the Hand look.' % AUTO_ROUNDS)
     if kind in TALK:
         if not said('text'):
             raise Refused('Say something first.')
+        return
+    if kind == 'auto':
+        if st['stage'] == 'tavern':
+            raise Refused('Pick a party first. Then she can play for you.')
+        if bool(act.get('on')) == bool(st['auto']):
+            raise Refused('Auto is already %s.' % ('on' if st['auto'] else 'off'))
+        return
+    if kind == 'choose':
+        e = offer(st, act.get('offer'))
+        if not e:
+            raise Refused('She is not asking that.')
+        if e.get('chosen') is not None:
+            raise Refused('You already answered that one.')
+        if act.get('pick') not in range(len(e['offers'])):
+            raise Refused('That is not one of the answers.')
         return
     if kind == 'depart':
         if st['stage'] != 'tavern':
@@ -254,8 +285,10 @@ def _check(st, act, kind):
         raise Refused('You are still in the tavern. Pick a party and set out first.')
     if st['turn'] != 'hand':
         raise Refused('It is not your turn. You can still steer her.')
+    if st['auto'] and not act.get('auto'):
+        raise Refused('SnarkGirl is playing your turns. Turn Auto off to take over.')
 
-    if kind in ('engage', 'strike', 'help', 'flee', 'banish', 'call'):
+    if kind in ('engage', 'strike', 'help', 'flee', 'banish', 'call', 'test'):
         m = monster(st, act.get('monster'))
         if not m:
             raise Refused('There is nothing there.')
@@ -276,6 +309,9 @@ def _check(st, act, kind):
         elif kind == 'call':
             if not cornered(m):
                 raise Refused('%s still has answers. Corner it first.' % m['name'])
+        elif kind == 'test':
+            if testing(st, m):
+                raise Refused('%s is already being tested.' % m['name'])
         elif st['eng'].get(str(m['id'])) != 'hand':
             raise Refused('You are not in that fight.')
 
@@ -283,6 +319,8 @@ def _check(st, act, kind):
             raise Refused('%s has nothing left to say. Call it, flee, or banish it.' % m['name'])
         if kind == 'strike' and not said('claim'):
             raise Refused('Say something to it.')
+        if kind == 'engage' and not said('claim'):
+            raise Refused('Open with something: what do you think is wrong, or why is it fine?')
         if kind == 'help':
             if m.get('hand'):
                 raise Refused('Nobody can help with this one - it only takes damage '
@@ -334,18 +372,35 @@ def apply(st, act):
     mid = str(m['id']) if m else None
 
     if kind in TALK:
-        note(st, 'hand', act['text'], to=act.get('to') or ['all'])
+        to = act.get('to') or ['all']
+        note(st, 'hand', act['text'], to=to, msg=act['id'])
+        for w in to:
+            if w != 'hand' and member(st, w):
+                st['mail'].append({'id': act['id'], 'to': w, 'text': act['text']})
 
     elif kind == 'depart':
         st['party'] = P.assemble([(p['id'], p['model']) for p in act['party']])
         st['stage'], st['level'] = 'delve', act.get('level')
         note(st, 'hand', 'Set out for the %s with %s.' % (st['place']['n'], ', '.join(
             p['n'] for p in st['party'] if p['id'] != 'hand')), icon='\U0001F6AA')
+        st['turn'], st['phase'] = 'party', 'scatter'      # a round is the party, then the Hand
+
+    elif kind == 'auto':
+        st['auto'] = {'since': st['round'], 'at': act['at']} if act.get('on') else None
+        note(st, 'hand', 'Auto on. SnarkGirl plays my turns.' if act.get('on') else 'Auto off. I have it from here.',
+             icon='\U0001F916')
+
+    elif kind == 'choose':
+        e = offer(st, act['offer'])
+        e['chosen'] = act['pick']
+        act['text'], act['about'] = e['offers'][act['pick']], e.get('one') or e['text']
+        note(st, 'hand', act['text'], icon='\u2611\ufe0f')
 
     elif kind == 'engage':
         st['eng'][mid] = 'hand'
-        note(st, 'hand', 'Engaged %s - committing the rest of the turn to it.' % m['name'],
-             icon='⚔️', monster=m['id'])
+        st['bouts'].setdefault(mid, []).append(
+            {'claim': act['claim'], 'defence': None, 'dmg': None, 'by': 'hand'})
+        note(st, 'hand', 'To %s: %s' % (m['name'], act['claim']), icon='⚔️', monster=m['id'])
 
     elif kind == 'strike':
         st['bouts'].setdefault(mid, []).append(
@@ -358,10 +413,12 @@ def apply(st, act):
 
     elif kind == 'raise':
         visit(st, act['file'])
+        await_ruling(st, act, act['claim'], file=act['file'], line=act.get('line'), idx=act.get('idx'))
         note(st, 'hand', act['claim'], icon='\U0001F47E',
              room='%s:%s' % (act['file'].split('/')[-1], act.get('line')))
 
     elif kind == 'run':
+        await_ruling(st, act, act['cmd'])
         note(st, 'hand', 'Run it: %s' % act['cmd'], icon='⚗️')
 
     elif kind == 'flee':
@@ -374,8 +431,13 @@ def apply(st, act):
         st['verdicts'][mid] = {'v': 'banished', 'note': act.get('note', '')}
         note(st, 'hand', 'Banished %s.' % m['name'], icon='\U0001F525', monster=m['id'])
 
+    elif kind == 'test':
+        await_ruling(st, act, act.get('how') or 'Find out for real.', monster=m['id'])
+        note(st, 'hand', 'Test %s for real.%s' % (m['name'], ' ' + act['how'] if act.get('how') else ''),
+             icon='\U0001F9EA', monster=m['id'])
+
     elif kind == 'call':
-        st['sign'].setdefault(mid, {})['hand'] = 1
+        st['sign'].setdefault(mid, {})['hand'] = 'auto' if act.get('auto') else 1     # never passed off as theirs
         note(st, 'hand', 'On record: %s is a real bug.' % m['name'],
              icon='⚖️', monster=m['id'])
 
@@ -394,23 +456,135 @@ def apply(st, act):
 
     # --- a committing action, or running dry, ends the turn --------------
     if kind in TURN_ENDERS:
-        return end_turn(st, why='engaged')
+        return end_turn(st, why=TURN_ENDERS[kind])
     if COST[kind] and me['ap'] <= 0:
         return end_turn(st, why='out of AP')
     return st
 
 
+def play(st, kind, **what):
+    """SnarkGirl takes one action in the Hand's seat. Same rules, and every trace says so."""
+    n = len(st['log'])
+    apply(st, dict(what, kind=kind, auto=True))
+    for e in st['log'][n:]:
+        if e['who'] == 'hand':
+            e['auto'] = True
+    return st
+
+
+def rest(st, why):
+    """She has nothing left worth playing. The seat goes back to the Hand."""
+    if not st['auto']:
+        raise Refused('Auto is already off.')
+    st['auto'] = None
+    note(st, 'sg', why, one='Auto is off. Your seat, your turn.', kind='turn')
+    return st
+
+
 def end_turn(st, why=None):
-    """Top of the next round: everyone at the table gains 1 AP, up to their cap."""
+    """The Hand goes last, so this closes the round. Everyone gains 1 AP, up to their cap."""
     st['round'] += 1
     for p in st['party']:
         p['ap'] = min(p['apmax'], p['ap'] + 1)
     st['turn'] = 'party'
     st['phase'] = 'scatter'
     st['progress'] = []
-    note(st, 'hand', 'Turn ended%s. Round %d.' % (' - ' + why if why else '', st['round']),
+    note(st, 'hand', 'Turn ended%s. Round %d begins with the party.' % (' - ' + why if why else '', st['round']),
          icon='\U0001F3C1')
     return st
+
+
+def await_ruling(st, act, text, **where):
+    """The Hand asked for something only SnarkGirl can settle. It stays open until she does."""
+    st['open'].append(dict(where, id=act['id'], kind=act['kind'], text=text, at=act['at']))
+
+
+def propose(st, mid, who, how, why=''):
+    """A teammate says: stop arguing, go and look. The Hand decides whether to.
+
+    It counts as an answer to somebody else's finding, because it is one.
+    """
+    m = need_monster(st, mid)
+    if not member(st, who) or who == 'hand':
+        raise Refused('%s is not a teammate at this table.' % who)
+    if not alive(m) or banished(st, m):
+        raise Refused('%s is already off the board.' % m['name'])
+    if testing(st, m):
+        raise Refused('%s is already being tested.' % m['name'])
+    if not str(how or '').strip():
+        raise Refused('Say how to test it, and what would settle it.')
+    m['settle'] = how
+    m['wants'] = [w for w in m.get('wants', []) if w != who] + [who]
+    if m.get('by') != who and st['phase'] == 'huddle':
+        m.setdefault('takes', []).append({'who': who, 'stance': 'test', 'text': why or how, 'round': st['round']})
+    note(st, who, "Let's not argue about %s, let's test it. %s" % (m['name'], ' '.join(x for x in (why, how) if x)),
+         icon='\U0001F9EA', monster=m['id'], test=m['id'])
+    return m
+
+
+def testing(st, m):
+    return next((o for o in st['open'] if o['kind'] == 'test' and str(o['monster']) == str(m['id'])), None)
+
+
+VERDICTS = {'real': 'It happened.', 'false': 'It did not happen.', 'unclear': 'That did not settle it.'}
+
+
+def tested(st, mid, verdict, how, cmd='', out='', shots=()):
+    """The result of a test the Hand asked for. What a run shows outranks what anyone argued.
+
+    real: it happened, so there is nothing left to prove. false: it was given
+    every chance and did not. unclear: nothing changes, but it is on the record.
+    """
+    m = need_monster(st, mid)
+    asked = testing(st, m)
+    if not asked:
+        raise Refused('The Hand did not ask for %s to be tested.' % m['name'])
+    if verdict not in VERDICTS:
+        raise Refused('A test ends in one of: %s.' % ', '.join(VERDICTS))
+    if not str(how or '').strip() or (verdict != 'unclear' and not (out or shots)):
+        raise Refused('Say what was done, and attach what it showed: output, a screenshot, or both.')
+    st['open'] = [o for o in st['open'] if o is not asked]
+    m.pop('wants', None)
+    m.setdefault('tests', []).append({'verdict': verdict, 'how': how, 'cmd': cmd, 'out': out[-6000:],
+                                      'shots': list(shots), 'round': st['round'], 'at': time.time()})
+    progress(st, '')
+    if verdict == 'false' and alive(m):
+        return flee(st, mid, 'sg', 'Tested for real: %s' % how)
+    if verdict == 'real' and alive(m):
+        dealt, m['hp'], m['st'] = m['hp'], 0, 'wounded'
+        note(st, 'sg', 'Tested for real: it happened. %s' % how, icon='\U0001F9EA', monster=m['id'], dmg=dealt, beat='hit')
+    else:
+        note(st, 'sg', '%s %s' % (VERDICTS[verdict], how), icon='\U0001F9EA', monster=m['id'])
+    return st
+
+
+def settle(st, re=None):
+    """SnarkGirl answered. With one thing open it is that one; with several she says which."""
+    if re is None:
+        quick = [o for o in st['open'] if o['kind'] != 'test']     # a test ends with a result
+        if len(quick) == 1:
+            st['open'].remove(quick[0])
+    elif not any(o['id'] == re for o in st['open']):
+        raise Refused('Nothing with the id %s is waiting on you.' % re)
+    else:
+        st['open'] = [o for o in st['open'] if o['id'] != re]
+    for s in st['progress']:
+        if s['who'] == 'sg':
+            s['st'] = 'done'
+
+
+def offer(st, oid):
+    return next((e for e in st['log'] if oid and e.get('offer') == oid), None)
+
+
+def ask(st, e, offers):
+    """Turn a log line into a question the Hand can answer with a click."""
+    if st['stage'] == 'tavern':
+        raise Refused('The tavern has nowhere to click an answer. Just ask.')
+    if not 1 <= len(offers) <= 4:
+        raise Refused('Offer 1 to 4 answers.')
+    e['offer'] = 1 + sum(1 for x in st['log'] if x.get('offer'))
+    e['offers'] = offers
 
 
 def quest(st, q):
@@ -491,6 +665,12 @@ def hand_back(st):
     if owed:
         raise Refused('%s still owes the Hand an answer. Answer it first.'
                       % ', '.join(m['name'] for m in owed))
+    if st['open']:
+        raise Refused('Still waiting on you: %s.' % '; '.join(
+            '#%d %s "%s"' % (o['id'], o['kind'], o['text'][:50]) for o in st['open']))
+    if st['mail']:
+        raise Refused('The Hand is waiting for an answer from: %s.' % '; '.join(
+            '%s, to "%s"' % (member(st, x['to'])['n'], x['text'][:60]) for x in st['mail']))
     new = unheard(st)
     if new:
         raise Refused('Nobody else has weighed in on %s. Huddle first.'
@@ -656,6 +836,8 @@ def add_monster(st, m):
         m['file'] = r['f']
         visit(st, r['f'])
     pin(st, m)
+    if m['by'] == 'hand':
+        settle(st, m.pop('re', None))
     st['monsters'].append(m)
     note(st, m['by'], '%s appears. %s' % (m['name'], m['ttl']), icon='\U0001F47E',
          monster=m['id'])

@@ -11,22 +11,28 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py quest quest.json          # the notice, and the models on offer
     python dm.py who                       # the party: lens, stats, model
     python dm.py cast oracle=<model> ranger=<model> delver=<model>
+    python dm.py say sg "Want a ticket?" --offer "Draft it" --offer "No thanks"
     python dm.py add-monster monsters.json
     python dm.py huddle                    # scatter is over; they hear each other
     python dm.py take 4 ranger refute "..."   # back | refute | build
+    python dm.py propose 4 ranger "how" --why "..."   # rather test it than argue
     python dm.py hit 4 1 --by hand --defence "..."            # answer the Hand
     python dm.py hit 4 2 --by delver --say "..." --defence "..."
     python dm.py flee 4 --by delver --why "..."
+    python dm.py tested 4 real --how "..." --cmd "..." --out log.txt --shot after.png
     python dm.py sign 4 --by sg
     python dm.py slay 4 --by delver --loot loot.json
     python dm.py progress "reading the worktree" --who delver
     python dm.py progress "back with 2 findings" --who delver --done
+    python dm.py do moves.json             # [["say", "sg", "..."], ["hand-back"]]
+    python dm.py play engage 4 --text "..."  # only while the Hand has Auto on
+    python dm.py rest "..."                 # hand the seat back
     python dm.py hand-back
     python dm.py show
 
 Starting, resuming, finishing and removing delves is delve.py's job.
 """
-import argparse, json, os, sys, time, urllib.request
+import argparse, json, os, shutil, sys, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board as B
@@ -40,7 +46,10 @@ def blob(v):
     if os.path.exists(v):
         with open(v, encoding='utf-8') as fh:
             return json.load(fh)
-    return json.loads(v)
+    try:
+        return json.loads(v)
+    except ValueError as e:
+        raise B.Refused('That is neither a file nor valid JSON: %s' % e)
 
 
 def wake(sid, once):
@@ -58,7 +67,8 @@ def wake(sid, once):
     fails = 0
     while True:
         try:
-            with urllib.request.urlopen('%s/d/%s/inbox?since=%d' % (delve.BASE, sid, since), timeout=40) as r:
+            with urllib.request.urlopen('%s/d/%s/inbox?since=%d%s' % (
+                    delve.BASE, sid, since, '&keeper=1' if os.environ.get('DELVE_KEEPER') else ''), timeout=40) as r:
                 got = json.load(r)
             fails = 0
         except OSError as e:
@@ -89,6 +99,9 @@ def who(st):
             print('%s (%s)  model: %s  AP %s/%s\n  %s\n  lens: %s\n  voice: "%s"\n' % (
                 p['n'], p['id'], p.get('model') or "SnarkGirl's own", p['ap'], p['apmax'],
                 '  '.join('%s %s' % tuple(s) for s in p['stats']), p.get('lens', p['blurb']), p.get('intro', '')))
+            for x in st['mail']:
+                if x['to'] == p['id']:
+                    print('  THE HAND ASKED THEM: %s\n' % x['text'])
 
 
 def show(st):
@@ -99,6 +112,8 @@ def show(st):
                                    else 'the Hand is waiting for `dm.py quest`.'))
     print('round %s | turn: %s%s | v%s' % (
         st['round'], st['turn'], ' (%s)' % st['phase'] if st['phase'] else '', st['version']))
+    if st['auto']:
+        print('AUTO IS ON since round %s: you play the Hand.' % st['auto']['since'])
     print('AP  ' + '  '.join('%s %s/%s' % (p['id'], p['ap'], p['apmax']) for p in st['party']))
     print('%d standing, %d slain, %d fled, %d rooms unexplored' % (
         len(up),
@@ -113,6 +128,10 @@ def show(st):
         print('  #%-4s %-30s %s/%s %s%s%s' % (
             m['id'], m['name'][:30], m['hp'], m['max'], mark, eng,
             (' signed:' + ','.join(sgn)) if sgn else ''))
+    for o in st['open']:
+        print('  !! #%d %s is waiting on you: %s' % (o['id'], o['kind'], o['text'][:80]))
+    for x in st['mail']:
+        print('  !! %s owes the Hand an answer to: %s' % (x['to'], x['text'][:80]))
     for m in B.unheard(st):
         print('  !! nobody else has weighed in on #%s %s' % (m['id'], m['name']))
     for m in B.unanswered(st):
@@ -125,8 +144,16 @@ def do_say(st, a):
         B.spend(st, a.who, a.ap)
     if a.room:
         B.visit(st, a.room)
-    B.note(st, a.who, a.text, one=a.one, room=a.room, kind='turn')
-    return 'said.'
+    e = B.note(st, a.who, a.text, one=a.one, room=a.room, kind='turn')
+    if a.doc:
+        with open(a.doc, encoding='utf-8') as fh:
+            e['doc'] = fh.read()
+    if a.offer:
+        B.ask(st, e, a.offer)
+    st['mail'] = [x for x in st['mail'] if x['to'] != a.who]      # they have spoken
+    if a.who == 'sg':
+        B.settle(st, a.re)
+    return 'said.' + ''.join('\nstill open: #%d %s' % (o['id'], o['kind']) for o in st['open'])
 
 
 def do_roll(st, a):
@@ -154,7 +181,56 @@ def do_cast(st, a):
     return 'cast.'
 
 
+def do_play(st, a):
+    what = {'monster': a.monster, 'claim': a.text, 'how': a.text, 'note': a.text, 'to': a.to, 'file': a.file, 'line': a.line,
+            'item': a.item}
+    if a.file:
+        r = B.find_room(st, a.file)
+        what['file'] = r['f'] if r else a.file
+        for i, L in enumerate(st['files'].get(what['file'], {}).get('lines', [])):
+            if str(L['n']) == str(a.line):
+                what['idx'] = i
+    B.play(st, a.kind, **{k: v for k, v in what.items() if v is not None})
+    return 'played %s. AP %d, turn: %s' % (a.kind, B.hand(st)['ap'], st['turn'])
+
+
+def do_propose(st, a):
+    B.propose(st, a.monster, a.who, a.how, a.why)
+    return 'proposed.'
+
+
+def do_howto(st, a):
+    B.need_monster(st, a.monster)['settle'] = a.text
+    return 'noted.'
+
+
+def do_tested(st, a):
+    out = a.out or ''
+    if out and os.path.exists(out):
+        with open(out, encoding='utf-8', errors='replace') as fh:
+            out = fh.read()
+    shots = []
+    for i, f in enumerate(a.shot or []):
+        ext = os.path.splitext(f)[1].lower()
+        if ext not in ('.png', '.jpg', '.jpeg', '.webp', '.gif'):
+            raise B.Refused('%s is not a picture.' % f)
+        if not os.path.exists(f):
+            raise B.Refused('There is no picture at %s.' % f)
+        name = 'm%s-r%d-%d-%d%s' % (a.monster, st['round'], time.time(), i, ext)
+        folder = os.path.join(delve.folder(a.sid), 'shots')
+        os.makedirs(folder, exist_ok=True)
+        shutil.copyfile(f, os.path.join(folder, name))
+        shots.append(name)
+    B.tested(st, a.monster, a.verdict, a.how, a.cmdline or '', out, shots)
+    return 'recorded.'
+
+
 MOVES = {
+    'tested': do_tested,
+    'howto': do_howto,
+    'propose': do_propose,
+    'play': do_play,
+    'rest': lambda st, a: B.rest(st, a.why) and 'auto is off.',
     'quest': lambda st, a: B.quest(st, blob(a.json)) and 'the notice is up.',
     'cast': do_cast,
     'huddle': lambda st, a: B.huddle(st) and 'they are talking.',
@@ -185,6 +261,9 @@ def parser():
     s = sub.add_parser('say'); s.add_argument('who'); s.add_argument('text')
     s.add_argument('--one', default=''); s.add_argument('--room', default='')
     s.add_argument('--ap', type=int, default=0, help='AP this teammate spent')
+    s.add_argument('--offer', action='append', help='an answer the Hand can click; repeat for more')
+    s.add_argument('--doc', help='a file to show in full under the message, such as a draft')
+    s.add_argument('--re', type=int, help='the action id this answers, when several are open')
 
     am = sub.add_parser('add-monster')
     am.add_argument('json', help='file or inline JSON (object or list)')
@@ -206,6 +285,21 @@ def parser():
 
     qu = sub.add_parser('quest', help='put up the notice'); qu.add_argument('json', help='file or inline JSON')
     sub.add_parser('who', help='the party, as launch notes')
+    pl = sub.add_parser('play', help="on Auto: one action in the Hand's seat")
+    pl.add_argument('kind', choices=B.AUTO_MAY); pl.add_argument('monster', nargs='?')
+    for o in ('--text', '--to', '--file', '--line', '--item'):
+        pl.add_argument(o)
+    rs = sub.add_parser('rest', help='on Auto: stop, and give the seat back'); rs.add_argument('why')
+    po = sub.add_parser('propose', help='a teammate would rather test it than argue')
+    po.add_argument('monster'); po.add_argument('who'); po.add_argument('how'); po.add_argument('--why', default='')
+    ho = sub.add_parser('howto', help='the quickest real test for a monster; the player sees it under Test it')
+    ho.add_argument('monster'); ho.add_argument('text')
+    te = sub.add_parser('tested', help='the result of a test the Hand asked for')
+    te.add_argument('monster'); te.add_argument('verdict', choices=list(B.VERDICTS))
+    te.add_argument('--how', required=True, help='what was done and what it showed, in plain words')
+    te.add_argument('--cmd', dest='cmdline', help='the command, so anyone can run it again')
+    te.add_argument('--out', help='its output: text, or a file holding it')
+    te.add_argument('--shot', action='append', help='a screenshot; repeat for more')
     c = sub.add_parser('cast', help='record who is playing whom')
     c.add_argument('who', nargs='+', metavar='who=model')
     sub.add_parser('huddle', help='end the scatter; the party hears each other')
@@ -213,6 +307,8 @@ def parser():
     t.add_argument('monster'); t.add_argument('who')
     t.add_argument('stance', choices=list(B.STANCES)); t.add_argument('text')
 
+    d = sub.add_parser('do', help='make several moves from a JSON file: a list of argument lists')
+    d.add_argument('json')
     sub.add_parser('hand-back', help='give the turn back to the Hand')
     sub.add_parser('show', help='print the board')
     return ap
@@ -228,11 +324,28 @@ def main():
             return wake(sid, a.once)
         if a.cmd == 'show':
             return show(B.load(delve.board_path(sid)))
+        if a.cmd == 'do':
+            for n, argv in enumerate(blob(a.json), 1):
+                m = parser().parse_args(
+                    [json.dumps(x) if isinstance(x, (dict, list)) else str(x) for x in argv])
+                if m.cmd not in MOVES:
+                    raise B.Refused('Move %d: `do` only makes moves on the board, not "%s".' % (n, m.cmd))
+                try:
+                    with B.transaction(delve.board_path(sid)) as st:
+                        if st['status'] != 'open':
+                            raise B.Refused('This delve is finished.')
+                        m.sid = sid
+                        done = MOVES[m.cmd](st, m)
+                except B.Refused as e:
+                    raise B.Refused('Move %d (%s) and everything after it was not made. %s' % (n, m.cmd, e))
+                print(done)
+            return
         if a.cmd == 'who':
             return who(B.load(delve.board_path(sid)))
         with B.transaction(delve.board_path(sid)) as st:
             if st['status'] != 'open':
                 raise B.Refused('%s is finished. `delve.py resume %s --reopen` to keep playing.' % (sid, sid))
+            a.sid = sid
             done = MOVES[a.cmd](st, a)
     except B.Refused as e:
         sys.exit('REFUSED: %s' % e)

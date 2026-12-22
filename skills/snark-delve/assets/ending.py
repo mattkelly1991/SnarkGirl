@@ -15,7 +15,7 @@ import delve
 
 SEV = {'high': 'CRITICAL', 'med': 'MAJOR', 'low': 'MINOR'}
 EVENTS = ('COMMENT', 'REQUEST_CHANGES', 'APPROVE')
-STANCE = {'back': 'agrees', 'refute': 'disagrees', 'build': 'adds'}
+STANCE = {'back': 'agrees', 'refute': 'disagrees', 'build': 'adds', 'test': 'asked for a test'}
 
 
 def unping(t):
@@ -53,6 +53,10 @@ def argument(st, m):
             L.append('- **%s:** %s' % (who.get(b['by'], b['by']), prose(b['claim'])))
         if b.get('defence'):
             L.append('- **In its defence:** %s' % prose(b['defence']))
+    for t in m.get('tests', []):
+        L += ['- **Tested** (%s) %s' % ({'real': 'reproduced', 'false': 'did not reproduce'}.get(t['verdict'], 'not settled'), prose(t['how']))]
+        if t.get('cmd'):
+            L += ['', *fenced(t['cmd'])]
     return L
 
 
@@ -89,7 +93,7 @@ def report(st, note=''):
              where(m), '', prose(m['why']), ''] + fenced(m.get('ev')) + argument(st, m)
         if m['st'] == 'slain':
             L += ['', 'Signed by %s.' % ', '.join(
-                who.get(w, w) for w in st['sign'].get(str(m['id']), {}))]
+                who.get(w, w) + (' (on auto)' if v == 'auto' else '') for w, v in st['sign'].get(str(m['id']), {}).items())]
         return L + ['']
 
     def section(title, ms, why=None):
