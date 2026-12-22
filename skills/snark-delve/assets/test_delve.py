@@ -1064,6 +1064,38 @@ class Crew(Home):
         with self.assertRaises(B.Refused):
             crew.send(sid, ['hand'], 'go')
 
+    def test_the_players_own_claude(self):
+        sid = self.put()
+        with B.transaction(delve.board_path(sid)) as st:
+            st['pr']['worktree'] = self.dir
+            B.cast(st, 'oracle', 'bridge/opus')
+        fake = os.path.join(self.dir, 'fake.py')
+        with open(fake, 'w') as fh:
+            fh.write("import sys; print('own', sys.argv[1:], 'You are The Oracle' in sys.stdin.read())")
+        real = crew.claude
+        with mock.patch.object(crew.shutil, 'which', side_effect=lambda n: n if n == 'claude' else None), \
+                mock.patch.object(crew, 'claude', lambda *a: [sys.executable, fake] + real(*a)[1:]):
+            one, two = (crew.send(sid, ['oracle'], 'go')['oracle'] for _ in range(2))
+            self.assertIn("'--session-id'", one)
+            self.assertTrue(one.endswith('True'), 'the brief went in on stdin')
+            self.assertIn("'-r'", two)
+            with self.assertRaises(B.Refused) as e:
+                crew.send(sid, ['ranger'], 'go')
+            self.assertIn('Copilot is not installed', str(e.exception))
+            self.assertEqual(crew.talk({'model': 'bridge/haiku'}, 'hi', 's', False, self.dir)[1], 'hi')
+            pools = crew.with_own({'solid': [{'model': 'm1', 'label': 'M1'}]})
+            self.assertEqual([m['model'] for m in pools['solid']], ['m1', 'bridge/sonnet'])
+            self.assertEqual(crew.with_own(pools), pools, 'only once')
+
+    def test_their_own_claude_is_read_only_too(self):
+        argv = crew.claude('claude', 'opus', 'lane', ['d'])
+        self.assertEqual(argv[argv.index('--setting-sources') + 1], '', "neither the player's settings nor the PR's")
+        self.assertEqual(argv[argv.index('--permission-mode') + 1], 'default')
+        for a in argv[argv.index('--allowedTools') + 1:]:
+            self.assertRegex(a, r'^(Read|Grep|Glob|(Bash|PowerShell)\((lane|git (%s)):\*\))$' % '|'.join(crew.READS))
+        with self.assertRaises(B.Refused):
+            crew.claude('claude', 'gpt-6-luna', 'lane', [])
+
     def ask(self, code):
         sid = self.put()
         path = delve.board_path(sid)

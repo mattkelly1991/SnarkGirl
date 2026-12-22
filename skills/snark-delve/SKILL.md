@@ -115,12 +115,13 @@ The place comes from the PR's real size, leaving out lockfiles and generated cod
 
 **Filling the pools**, one model per vendor in each:
 
-1. **Only offer models this host really has.** Read the model list on the agent tool you are about to use. Never cast from memory: names go stale.
+1. **Only offer models that can really be launched.** `python crew.py --models` lists what this machine can reach through `crew.py`, whichever app you are running in. Your own agent tool may list more. Never cast from memory: names go stale. Copilot's list is everything it knows, so a plan may not include all of it.
 2. **Newest of each line.** The *name* is the size and the *number* is the version, so compare numbers only within one name: GPT-6.1 Terra is newer than GPT-6 Sol and still smaller. If two versions of one line are listed, the older one does not exist.
 3. **One vendor per teammate** when the host has several (one Claude, one GPT, one Gemini or whatever else is there). Different vendors miss different things, which is what makes the huddle worth having.
 4. **Only one vendor available?** Put `{"model": "", "label": "Same as SnarkGirl"}` first in one pool, and that vendor's other sizes in the others. An empty id means: launch without naming a model.
-5. **A line that is not in the table below?** Look it up in [GitHub's model comparison](https://docs.github.com/en/copilot/reference/ai-models/model-comparison) and [pricing](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing). Do not guess from the name.
-6. **A model fails to launch?** Recast that teammate on SnarkGirl's own model and tell the player.
+5. **The player's own Claude is added for you.** If Claude Code is installed, `quest` puts `bridge/haiku`, `bridge/sonnet` or `bridge/opus` last in each pool. Those run on the player's own Claude Code login instead of Copilot. They are the models copilot-agent-bridge serves, but `crew.py` launches Claude Code directly, because the bridge would let a teammate edit files. Its `gpt-*` models are not offered for the same reason. In a delve that is already going, `dm.py cast ranger=bridge/opus` switches someone over.
+6. **A line that is not in the table below?** Look it up in [GitHub's model comparison](https://docs.github.com/en/copilot/reference/ai-models/model-comparison) and [pricing](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing). Do not guess from the name.
+7. **A model fails to launch?** Recast that teammate on SnarkGirl's own model and tell the player.
 
 Lines by size, checked December 2026. This says which *line* is which, not which version to use:
 
@@ -202,7 +203,7 @@ Takes are free. Ask for refutations first: agreeing is easy and worth less. Then
 
 **Never make the player approve a teammate's homework.** A teammate launched through the chat can raise a permission prompt for every file it reads. In testing one round did that dozens of times. So:
 
-- **A teammate with a named model** goes out through `crew.py`, which runs each one as its own Copilot session with a fixed read-only pass and no prompts. Write the shared brief to a file, then run it as one background command:
+- **A teammate with a named model** goes out through `crew.py`, which runs each one as its own Copilot session (or Claude Code, for `bridge/` models) with a fixed read-only pass and no prompts. Write the shared brief to a file, then run it as one background command:
 
   ```bash
   python crew.py -s 1234 scatter.md trickster ranger

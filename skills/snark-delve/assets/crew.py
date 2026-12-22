@@ -20,7 +20,7 @@ round continues the same sessions, so a huddle remembers the scatter.
 chat() is the other half: the player says something to a teammate by name and
 the table server gets them to answer, straight away, whatever else is going on.
 """
-import argparse, json, os, shutil, subprocess, sys, threading, time, uuid
+import argparse, json, os, re, shutil, subprocess, sys, threading, time, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -69,6 +69,50 @@ def copilot(path, prompt, model, command, dirs, extra=()):
     for a in (['shell(%s:*)' % command] if command else []) + ['shell(git %s)' % r for r in READS]:
         out += ['--allow-tool', a]
     return out + list(extra)
+
+
+OWN = 'bridge/'                  # a model on the player's own Claude Code login, not on Copilot
+MINE = {'quick': 'haiku', 'solid': 'sonnet', 'legendary': 'opus'}      # aliases: Claude Code keeps them on the newest
+
+
+def is_own(p):
+    return (p.get('model') or '').startswith(OWN)
+
+
+def claude(path, model, command, dirs, extra=()):
+    """A Claude Code run on the player's own login, with the same pass as copilot(). The prompt goes in on stdin.
+
+    These are the models copilot-agent-bridge serves, but not through it: the bridge
+    lets Claude edit and run what it likes. No settings are loaded either, because the
+    player's could allow more than this and the PR's own could allow anything.
+    """
+    if model not in ('haiku', 'sonnet', 'opus', 'fable'):
+        raise B.Refused('%s%s cannot be kept read-only here. Use %shaiku, sonnet, opus or fable.' % (OWN, model, OWN))
+    out = [path, '-p', '--model', model, '--permission-mode', 'default', '--setting-sources', '', '--strict-mcp-config',
+           '--tools', 'Read,Grep,Glob,Bash,PowerShell', *extra]
+    for d in dirs:
+        out += ['--add-dir', d]
+    may = ['git ' + r for r in READS] + ([command] if command else [])
+    return out + ['--allowedTools', 'Read', 'Grep', 'Glob'] + ['%s(%s:*)' % (sh, c) for sh in ('Bash', 'PowerShell') for c in may]
+
+
+def with_own(pools):
+    """Every level also offers the player's own Claude, last, so it is only dealt out when the others run dry."""
+    if not shutil.which('claude'):
+        return pools
+    return {k: pool + [{'model': OWN + MINE[k], 'label': 'Claude %s, on your own Claude Code' % MINE[k].title()}]
+            if k in MINE and pool and not any(is_own(m) for m in pool) else pool for k, pool in pools.items()}
+
+
+def models():
+    """What can be launched from this machine, whichever app SnarkGirl is running in."""
+    out = [OWN + m for m in ('haiku', 'sonnet', 'opus', 'fable')] if shutil.which('claude') else []
+    pilot = shutil.which(os.environ.get('DELVE_COPILOT', 'copilot'))
+    if pilot:
+        said = subprocess.run([pilot, 'help', 'config'], capture_output=True, text=True, encoding='utf-8',
+                              errors='replace', stdin=subprocess.DEVNULL, timeout=60).stdout
+        out += re.findall(r'^\s+- "([\w.-]+)"\s*$', said.partition('`model`')[2].partition('\n\n')[0], re.M)
+    return out
 
 
 def allowance(p):
@@ -121,9 +165,13 @@ def talk(p, prompt, session, again, folder):
 
     No model named means SnarkGirl's own, so Claude Code if it is here.
     """
-    claude, pilot = shutil.which('claude'), shutil.which(os.environ.get('DELVE_COPILOT', 'copilot'))
-    if claude and (not p.get('model') or not pilot):
-        return [claude, '-p', '--allowedTools', 'Read', 'Grep', 'Glob', *['Bash(git %s:*)' % r for r in READS],
+    mine, pilot = shutil.which('claude'), shutil.which(os.environ.get('DELVE_COPILOT', 'copilot'))
+    if is_own(p):
+        if not mine:
+            raise B.Refused('Claude Code is not installed here.')
+        return claude(mine, p['model'][len(OWN):], None, [folder], ['-r', session] if again else ['--session-id', session]), prompt
+    if mine and (not p.get('model') or not pilot):
+        return [mine, '-p', '--allowedTools', 'Read', 'Grep', 'Glob', *['Bash(git %s:*)' % r for r in READS],
                 *(['-r', session] if again else ['--session-id', session])], prompt
     if pilot:
         return copilot(pilot, prompt, p.get('model'), None, [folder],
@@ -173,7 +221,7 @@ def chat(sid, who, text, msg):
             p = B.member(st, who)
             folder = os.path.join(delve.folder(sid), 'crew')
             os.makedirs(folder, exist_ok=True)
-            mark = os.path.join(folder, 'chat-%s.session' % who)
+            mark = os.path.join(folder, 'chat-%s%s.session' % (who, '-own' if is_own(p) else ''))
             again = os.path.exists(mark)
             if again:
                 with open(mark) as fh:
@@ -240,9 +288,6 @@ def reported(text):
 def send(sid, who, text, retry=True, limit=None):
     """Launch everyone, wait, and return {id: what they said}."""
     st = B.load(delve.board_path(sid))
-    path = shutil.which(os.environ.get('DELVE_COPILOT', 'copilot'))
-    if not path:
-        raise B.Refused('Copilot is not installed here. Launch them with your own agent tool instead.')
     out = os.path.join(delve.folder(sid), 'crew')
     os.makedirs(out, exist_ok=True)
     jobs = {}
@@ -250,7 +295,12 @@ def send(sid, who, text, retry=True, limit=None):
         p = B.member(st, w)
         if not p or w == 'hand':
             raise B.Refused('%s is not a teammate at this table.' % w)
-        mark = os.path.join(out, 'r%d-%s.session' % (st['round'], w))
+        path = shutil.which('claude' if is_own(p) else os.environ.get('DELVE_COPILOT', 'copilot'))
+        if not path:
+            raise B.Refused('%s is not installed here. Recast %s, or launch them with your own agent tool.' % (
+                'Claude Code' if is_own(p) else 'Copilot', p['n']))
+        # each app keeps its own sessions, so a recast from one to the other starts fresh
+        mark = os.path.join(out, 'r%d-%s%s.session' % (st['round'], w, '-own' if is_own(p) else ''))
         again = os.path.exists(mark)
         if again:
             with open(mark) as fh:
@@ -260,11 +310,18 @@ def send(sid, who, text, retry=True, limit=None):
         seconds = limit or allowance(p)
         log = os.path.join(out, 'r%d-%s-%d.txt' % (st['round'], w, time.time()))
         bin_dir = wrapper(os.path.join(out, w), 'lane', '-s', sid, 'progress', '--who', w)
-        argv = copilot(path, brief(st, p, text, again), p.get('model'), 'lane', [out],
-                       ['--resume=' + session] if again else ['--session-id', session])
-        with open(log, 'w', encoding='utf-8') as fh:
+        prompt = brief(st, p, text, again)
+        if is_own(p):
+            argv = claude(path, p['model'][len(OWN):], 'lane', [out], ['-r', session] if again else ['--session-id', session])
+        else:
+            argv = copilot(path, prompt, p.get('model'), 'lane', [out],
+                           ['--resume=' + session] if again else ['--session-id', session])
+        ask = log[:-4] + '.prompt'
+        with open(ask, 'w', encoding='utf-8') as fh:
+            fh.write(prompt if is_own(p) else '')
+        with open(log, 'w', encoding='utf-8') as fh, open(ask, 'rb') as given:
             jobs[w] = (subprocess.Popen(argv, cwd=st['pr']['worktree'], env=environment(bin_dir), stdout=fh,
-                                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                        stderr=subprocess.STDOUT, stdin=given,
                                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)), log, mark, session, time.time() + seconds, seconds)
     with B.transaction(delve.board_path(sid)) as st:
         for w in jobs:
@@ -333,10 +390,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-s', '--session')
     ap.add_argument('--collect', action='store_true', help='launch nobody: wait for whoever is out, and print their reports')
+    ap.add_argument('--models', action='store_true', help='list the models that can be launched from here')
     ap.add_argument('--here', action='store_true', help=argparse.SUPPRESS)      # the job itself: do the work in this process
     ap.add_argument('brief', nargs='?', help='a file: what every one of them should do')
     ap.add_argument('who', nargs='*')
     a = ap.parse_args()
+    if a.models:
+        return print('\n'.join(models()) or 'Neither claude nor copilot is installed here.')
     try:
         sid = delve.find(a.session)
         if a.collect:

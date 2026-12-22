@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.26.0] - 2026-12-22
+
+### Added
+
+- **The Delve can use your own Claude Code login.** With Claude Code installed,
+  the tavern offers it at every level, next to the Copilot models. Teammates
+  playing on it are read-only, like everyone else.
+- `crew.py --models` lists the models that can be launched from this machine, so
+  the tavern can offer Copilot's models when SnarkGirl is running in Claude.
+
 ## [1.25.4] - 2026-12-22
 
 ### Fixed

@@ -86,7 +86,7 @@ def cli(st):
     A party with models from other vendors needs Copilot; otherwise prefer Claude Code.
     """
     names = ['claude', 'copilot']
-    if any(p.get('model') and 'claude' not in p['model'] for p in st['party']):
+    if any(p.get('model') and 'claude' not in p['model'] and not crew.is_own(p) for p in st['party']):
         names.reverse()
     if os.environ.get('DELVE_CLI'):
         names = [os.environ['DELVE_CLI']]

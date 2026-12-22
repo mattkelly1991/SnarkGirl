@@ -42,6 +42,7 @@ import argparse, json, os, shutil, sys, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board as B
+import crew
 import delve
 import jobs
 import keeper
@@ -203,6 +204,14 @@ def do_add(st, a):
     return '\n'.join(done)
 
 
+def do_quest(st, a):
+    q = blob(a.json)
+    if isinstance(q.get('pools'), dict):
+        q['pools'] = crew.with_own(q['pools'])
+    B.quest(st, q)
+    return 'the notice is up.'
+
+
 def do_cast(st, a):
     for pair in a.who:
         who, _, model = pair.partition('=')
@@ -284,7 +293,7 @@ MOVES = {
     'propose': do_propose,
     'play': do_play,
     'rest': lambda st, a: B.rest(st, a.why) and 'auto is off.',
-    'quest': lambda st, a: B.quest(st, blob(a.json)) and 'the notice is up.',
+    'quest': do_quest,
     'cast': do_cast,
     'huddle': lambda st, a: B.huddle(st) and 'they are talking.',
     'take': lambda st, a: B.take(st, a.monster, a.who, a.stance, a.text) and 'heard.',
