@@ -87,7 +87,8 @@ def output(rec):
 # ---------------------------------------------------------------- start, wait, stop
 def _spawn(argv, env=None):
     """A process that is nobody's child for long, and holds none of our pipes."""
-    kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+              cwd=delve.home())        # never the plugin's folder: Windows could not update it
     if os.name != 'nt':
         return subprocess.Popen(argv, start_new_session=True, **kw)
     flags = QUIET | subprocess.CREATE_NEW_PROCESS_GROUP

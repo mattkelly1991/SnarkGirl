@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.25.3] - 2026-12-22
+
+### Fixed
+
+- The Delve no longer blocks plugin updates on Windows. Its table server ran
+  inside the plugin's folder, so updating failed with "Access is denied" for as
+  long as a board was open.
+
 ## [1.25.2] - 2026-12-22
 
 ### Fixed

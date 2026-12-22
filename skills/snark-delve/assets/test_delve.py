@@ -818,6 +818,15 @@ class Ending(Home):
                     self.assertFalse(delve.stop())
                     self.assertTrue(all('/stop' not in str(c) for c in opened.call_args_list))
 
+    def test_nothing_that_stays_running_sits_in_the_plugin_folder(self):
+        with mock.patch.object(delve, 'health', side_effect=[None, {'app': 'delve'}]), \
+                mock.patch.object(delve.subprocess, 'Popen') as opened:
+            delve.serve()
+        self.assertEqual(opened.call_args.kwargs['cwd'], delve.home())
+        with mock.patch.object(jobs.subprocess, 'Popen') as opened:
+            jobs._spawn(['x'])
+        self.assertEqual(opened.call_args.kwargs['cwd'], delve.home())
+
     def test_find_needs_to_be_sure(self):
         self.put('me-app-1')
         self.assertEqual(delve.find(), 'me-app-1')

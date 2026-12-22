@@ -71,6 +71,7 @@ def wake(sid, once):
             since = int(fh.read())
     except (OSError, ValueError):
         since = 0
+    os.chdir(delve.home())             # this can wait for hours, and must not hold the plugin's folder
     fails = 0
     while True:
         try:

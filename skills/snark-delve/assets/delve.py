@@ -237,9 +237,10 @@ def serve():
     kw = ({'creationflags': subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
           if os.name == 'nt' else {'start_new_session': True})
     log = os.path.join(home(), 'table.log')
+    # cwd: Windows locks the folder a process runs in, and in here that would block updating the plugin
     with open(log, 'w') as fh:
         p = subprocess.Popen([sys.executable, os.path.join(HERE, 'table.py')], stdin=subprocess.DEVNULL,
-                             stdout=fh, stderr=fh, env=dict(os.environ, DELVE_HOME=home()), **kw)
+                             stdout=fh, stderr=fh, env=dict(os.environ, DELVE_HOME=home()), cwd=home(), **kw)
     for _ in range(100):
         if health():
             return

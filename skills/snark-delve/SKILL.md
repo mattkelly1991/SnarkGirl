@@ -29,7 +29,7 @@ For a read-only analysis doc, use `snark-pr-council`. For adversarial attack/def
 
 ## Setup
 
-All of it goes through `delve.py`, run straight from this skill's `assets/` folder. Nothing gets copied anywhere.
+All of it goes through `delve.py`, run straight from this skill's `assets/` folder. Nothing gets copied anywhere. **Call the scripts by their full path; never `cd` into the plugin's folder.** Windows cannot update a plugin while any process is sitting in it. The commands below are shortened. If an update still says another program is using the folder, run `delve.py stop` from somewhere else and try again: the board is on disk, and `resume` opens it.
 
 | The user says | Run |
 |---|---|
