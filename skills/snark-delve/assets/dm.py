@@ -32,6 +32,7 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py retract 4 2 --why "..."   # exchange 2 did not hold up; give the HP back
     python dm.py park 4 --why "..."        # a test nobody here can run
     python dm.py amend 4 --ttl "..." --why "..." --because "..."   # the card was wrong; the review is written from it
+    python dm.py amend 4 --cleared "..." --because "..."   # it fled, and the reason was badly put
     python dm.py amend 4 --because "..."  # it was disputed, and it stands as written
     python dm.py take-over                 # from a called-back SnarkGirl
 
@@ -277,7 +278,7 @@ def move(sid, a):
 MOVES = {
     'park': lambda st, a: B.park(st, a.monster, a.why) or 'parked. It no longer holds up the turn.',
     'retract': lambda st, a: B.retract(st, a.monster, a.exchange, a.why) and 'withdrawn.',
-    'amend': lambda st, a: B.amend(st, a.monster, a.because, ttl=a.ttl, why=a.why, ev=a.ev, sev=a.sev) and 'on the card.',
+    'amend': lambda st, a: B.amend(st, a.monster, a.because, ttl=a.ttl, why=a.why, ev=a.ev, sev=a.sev, cleared=a.cleared) and 'on the card.',
     'tested': do_tested,
     'howto': do_howto,
     'propose': do_propose,
@@ -373,6 +374,7 @@ def parser():
     an.add_argument('monster'); an.add_argument('--because', required=True, help='what changed your mind, or why it stands')
     an.add_argument('--ttl', help='the finding in one line, for the PR author')
     an.add_argument('--why', help='the explanation, for the PR author'); an.add_argument('--ev'); an.add_argument('--sev')
+    an.add_argument('--cleared', help='for one that fled: what proved it harmless, for the PR author')
     return ap
 
 

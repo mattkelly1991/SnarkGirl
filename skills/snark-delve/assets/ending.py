@@ -63,6 +63,11 @@ def fenced(text):
     return [f, text, f, '']
 
 
+def reworded(a):
+    return '- **Reworded in round %d:** %s It used to say: %s' % (a['round'], prose(a['because']), ' / '.join(
+        prose(a['was'][k]) for k in ('sev', 'ttl', 'why', 'ev', 'cleared') if k in a['was']))
+
+
 def argument(st, m, public=False):
     """Who said what about it, in order.
 
@@ -90,12 +95,10 @@ def argument(st, m, public=False):
         if t.get('cmd') and not public:
             L += ['', *fenced(t['cmd'])]
     for a in m.get('amended', []):
-        if not a['was']:
-            if not (public and a.get('old')):
-                L.append('- **Checked again, and it stands:** %s' % say(a['because']))
-        elif not public:
-            L.append('- **Reworded in round %d:** %s It used to say: %s' % (a['round'], prose(a['because']), ' / '.join(
-                prose(a['was'][k]) for k in ('sev', 'ttl', 'why', 'ev') if k in a['was'])))
+        if a['was']:
+            L += [] if public else [reworded(a)]
+        elif not (public and a.get('old')):
+            L.append('- **Checked again, and it stands:** %s' % say(a['because']))
     return L
 
 
@@ -105,8 +108,8 @@ def groups(st):
         'slain': [m for m in st['monsters'] if m['st'] == 'slain'],
         'cornered': [m for m in up if B.cornered(m)],
         'standing': [m for m in up if not B.cornered(m)],
-        'fled': [m for m in st['monsters'] if m['st'] == 'fled'],
-        'banished': [m for m in st['monsters'] if B.alive(m) and B.banished(st, m)],
+        'fled': [m for m in st['monsters'] if m['st'] == 'fled' and not B.banished(st, m)],
+        'banished': [m for m in st['monsters'] if B.banished(st, m)],
     }
 
 
@@ -153,7 +156,10 @@ def report(st, note=''):
     out += section('Open questions', g['cornered'], 'No defence left, but not everyone has signed.')
     out += section('Unresolved', g['standing'],
                    'Raised and not settled. Treat these as leads, not findings.')
-    out += ['## Checked and cleared (%d)' % len(g['fled']), ''] + cleared(g['fled']) + ['']
+    out += ['## Checked and cleared (%d)' % len(g['fled']), '']
+    for m in g['fled']:
+        out += cleared([m]) + ['  ' + reworded(a) for a in m.get('amended', []) if a['was']]
+    out += ['']
     if g['banished']:
         out += ['## Not worth fixing (%d)' % len(g['banished']), '']
         out += ['- **%s** %s: %s' % (prose(m['ttl']), where(m), prose(
@@ -170,8 +176,9 @@ def on_a_changed_line(st, m):
 
 
 def default_picks(st):
-    """What everyone signed. Anything less certain goes on somebody's PR only if the player adds it."""
-    return [m['id'] for m in groups(st)['slain']]
+    """What everyone signed, and what was cleared. Anything less certain goes on somebody's PR only if the player adds it."""
+    g = groups(st)
+    return [m['id'] for m in g['slain'] + g['fled']]
 
 
 def disputed(st):
@@ -184,7 +191,7 @@ def review(st, picks=None, note='', event='COMMENT'):
         raise B.Refused('A review is one of: %s.' % ', '.join(EVENTS))
     picks = default_picks(st) if picks is None else picks
     g = groups(st)
-    known = {m['id'] for m in g['slain'] + g['cornered'] + g['standing']}
+    known = {m['id'] for m in g['slain'] + g['cornered'] + g['standing'] + g['fled']}
     if not set(picks) <= known:
         raise B.Refused('Only findings still on the board can go in the review.')
 
@@ -212,8 +219,9 @@ def review(st, picks=None, note='', event='COMMENT'):
                              'body': '\n'.join(write(m)).strip()})
         else:
             body += [where(m), ''] + write(m)
-    if g['fled']:
-        body += ['## Checked and cleared', ''] + cleared(g['fled'], lambda t: outside(st, t)) + ['']
+    fine = [m for m in g['fled'] if m['id'] in picks]
+    if fine:
+        body += ['## Checked and cleared', ''] + cleared(fine, lambda t: outside(st, t)) + ['']
     body += coverage(st) + ['Reviewed at `%s` in The Delve, with SnarkGirl.' % st['pr'].get('sha')]
     return {'commit_id': st['pr'].get('head'), 'event': event,
             'body': '\n'.join(body), 'comments': comments}

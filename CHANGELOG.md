@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.25.4] - 2026-12-22
+
+### Fixed
+
+- **Cleared findings in The Delve can be corrected or left out of the review.**
+  The reason a finding was cleared is posted to the PR, but `dm.py amend` refused
+  to change it and Finish had no way to untick it. Use `amend --cleared`, or the
+  new checkboxes.
+- That reason is now checked for monster names, teammates and game words, like
+  the rest of the review.
+- A banished finding that had also fled is no longer posted.
+
 ## [1.25.3] - 2026-12-22
 
 ### Fixed

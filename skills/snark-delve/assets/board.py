@@ -173,6 +173,9 @@ def need_monster(st, mid):
     return m
 
 
+BOARD_TALK = re.compile(r'\b(?:[Tt]he Hand|[Hh]uddle|SnarkGirl|(?:[Tt]he|[Tt]his) monster)\b')
+
+
 def no_numbers(st, *texts):
     """The player sees names. A bare #4 means nothing to them, and on GitHub it links to issue 4."""
     for n in NUMBER.findall(' '.join(str(t or '') for t in texts)):
@@ -183,14 +186,15 @@ def no_numbers(st, *texts):
 
 
 def for_the_author(st, *texts):
-    """`ttl` and `why` are posted on the PR, and its author has never seen this board."""
+    """`ttl`, `why` and the reason something fled are posted on the PR, and its author has never seen this board."""
     no_numbers(st, *texts)
     text = ' '.join(str(t or '') for t in texts)
-    known = [m['name'] for m in st['monsters'] if ' ' in m['name']] + [p['n'] for p in st['party']]
-    hit = LINK.search(text)
+    known = [m['name'] for m in st['monsters'] if ' ' in m['name']] + [
+        n for p in st['party'] for n in (p['n'], p['n'].replace('The ', 'the ', 1))]
+    hit = LINK.search(text) or BOARD_TALK.search(text)
     hit = hit.group(0) if hit else next((n for n in known if n in text), None)
     if hit:
-        raise Refused('ttl and why go to the PR author, who has never seen this board. Say it without "%s".' % hit)
+        raise Refused('The PR author will read this, and has never seen the board. Say it without "%s".' % hit)
 
 
 def alive(m):
@@ -566,14 +570,16 @@ def amend(st, mid, because, **new):
     With nothing new to say, this puts on record why the finding stands as written.
     """
     m = need_monster(st, mid)
-    if m['st'] == 'fled' or banished(st, m):
-        raise Refused('%s is off the board. Nobody will be told about it.' % m['name'])
+    if banished(st, m):
+        raise Refused('%s is banished. Nobody will be told about it.' % m['name'])
     done = st['ending'] or {}
     if done.get('url') and done.get('head') == st['pr'].get('head'):
         raise Refused('The review is already posted: %s' % done['url'])
     if not str(because or '').strip():
         raise Refused('Say what changed your mind.')
     new = {k: v for k, v in new.items() if str(v or '').strip()}
+    if 'cleared' in new and m['st'] != 'fled':
+        raise Refused('%s has not fled, so there is no reason to correct.' % m['name'])
     if 'sev' in new:
         new['sev'] = SEVS.get(str(new['sev']).lower())
         if not new['sev']:
@@ -582,7 +588,7 @@ def amend(st, mid, because, **new):
         raise Refused('That is what it already says.')
     if not new and not disputed(st, m):
         raise Refused('Nobody has disputed it. Say what changes.')
-    for_the_author(st, new.get('ttl'), new.get('why'))
+    for_the_author(st, new.get('ttl'), new.get('why'), new.get('cleared'))
     m.setdefault('amended', []).append({
         'because': because, 'was': {k: m.get(k) for k in new}, 'round': st['round'], 'at': time.time(),
         'signed': bool(new and st['sign'].get(str(m['id'])))})
@@ -892,6 +898,7 @@ def flee(st, mid, by, why=None):
         raise Refused('%s is already off the board.' % m['name'])
     if not why:
         raise Refused('Say what proved it harmless - the author gets told.')
+    for_the_author(st, why)
     m['st'], m['cleared'] = 'fled', why
     for b in st['bouts'].get(str(m['id']), []):
         if b.get('defence') is None:

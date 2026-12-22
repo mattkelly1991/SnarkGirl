@@ -765,6 +765,24 @@ class Amend(unittest.TestCase):
         B.no_numbers(st, 'PR #2, issue #1, me/app#1 and #4570')
         self.refused('[[m:1|The Second Pour]]', B.no_numbers, st, 'so #1 is real')
 
+    def test_a_cleared_reason_can_be_corrected_or_left_out(self):
+        st = self.disputed()
+        for bad in ("read after the Ranger's take", 'settled in the huddle', 'the Hand withdrew it', 'what the monster said'):
+            self.refused('Say it without', B.flee, st, 1, 'sg', bad)
+        self.refused('has not fled', B.amend, st, 1, 'x', cleared='y')
+        B.flee(st, 1, 'sg', 'badly put')
+        self.refused('Say it without', B.amend, st, 1, 'x', cleared='the Hand says so')
+        B.amend(st, 1, 'say it for the author', cleared='the caller checks for null')
+        public, md = ending.review(st)['body'], ending.report(st)
+        self.assertIn('the caller checks for null', public)
+        self.assertNotIn('badly put', public)
+        self.assertIn('It used to say: badly put', md)
+        self.assertNotIn('caller checks', ending.review(st, picks=[])['body'])
+        self.assertIn('caller checks', md)
+        st['verdicts']['1'] = {'v': 'banished', 'note': 'x'}
+        self.refused('is banished', B.amend, st, 1, 'x', cleared='y')
+        self.assertNotIn('caller checks', ending.review(st)['body'])
+
     def test_a_late_result_still_reaches_the_review(self):
         st = table()
         do(st, 'test', monster=1)

@@ -327,7 +327,7 @@ python dm.py amend 5 --because "Checked the retry: it is never reached"    # dis
 
 The first version stays in the player's own file and out of the review, together with what was said about it. `show` lists every card that was argued against and not changed since, and Finish warns the player about them. Clear that list before you suggest finishing.
 
-**Write `ttl` and `why` for the PR author**, who has never seen the board: no monster names, no teammates, no "the only path on the board". The board refuses the names. The rest is up to you. The reason you give `flee` is posted too, under "Checked and cleared", so write that one for the author as well.
+**Write `ttl` and `why` for the PR author**, who has never seen the board: no monster names, no teammates, no "the only path on the board". The reason you give `flee` is posted too, under "Checked and cleared", so the same goes for that; if one is badly put, `amend 6 --cleared "..." --because "..."` corrects it. The board refuses the names and the most obvious game words. The rest is up to you.
 
 ### Names, never numbers
 
@@ -484,7 +484,7 @@ What goes in the review:
 - **Slain** → a finding, ticked for them.
 - **Cornered or still standing** → left out unless the user ticks it, and then it is a question, because not everyone signed.
 - **Argued against and never amended** → marked with a warning, and `finish --post` from chat refuses it.
-- **Fled** → listed as checked and cleared. *"We looked and it's fine"* is worth as much to an author as a defect.
+- **Fled** → listed as checked and cleared, unless the user unticks it. *"We looked and it's fine"* is worth as much to an author as a defect.
 - **Banished** → never posted. It is only in the user's own file.
 - A finding on a changed line becomes an inline comment there. Anything else goes in the body.
 - Files nobody entered are named as **unexplored**. A room counts as entered when it was rolled for, raised on, reported from (`say --room`) or holds a monster.

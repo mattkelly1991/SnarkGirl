@@ -286,7 +286,7 @@ function btns(m){
   if(!testOn(m)) out.push(actBtn((m.wants||[]).length?`🧪 test it, like ${m.wants.map(w=>nameOf(w).n).join(' and ')} said`:'🧪 test it, ends your turn',1,`openTest(${m.id})`,(m.wants||[]).length?'go':''));
   if(mine) out.push(actBtn('🏳️ flee',1,`act('flee',{monster:${m.id}})`), actBtn('🔥 banish',1,`banish(${m.id})`));
   return out.join('')+ask; }
-const amended = m => (m.amended||[]).map(a=>{ const was=[a.was.ttl,a.was.why].filter(Boolean).join(' ');
+const amended = m => (m.amended||[]).map(a=>{ const was=[a.was.ttl,a.was.why,a.was.cleared].filter(Boolean).join(' ');
   return `<div class="why amd">${Object.keys(a.was).length?'✏️ Reworded':'✔️ Stands as written'}: ${esc(a.because)}${was?`<br><s>${esc(was)}</s>`:''}</div>`; }).join('');
 const testOn = m => (S.open||[]).find(o=>o.kind==='test'&&String(o.monster)===String(m.id));
 const TV2 = {real:['It happened','#ff8f8f'],false:['It did not happen','#7ddb8f'],unclear:['Not settled','#e8b44a']};
@@ -567,13 +567,13 @@ async function send1(url,body){ try{
     const x=await r.json(); if(x.error) throw new Error(x.error); return x;
   }catch(e){ return {refused:'That did not go through ('+e.message+').'}; } }
 async function openFinish(){
-  const g={slain:[],corn:[],up:[]};
-  (S.monsters||[]).forEach(m=>{ if(m.st==='slain') g.slain.push(m); else if((verdictOf(m)||{}).v==='banished'||!alive(m)) return;
+  const g={slain:[],corn:[],up:[],fled:[]};
+  (S.monsters||[]).forEach(m=>{ if((verdictOf(m)||{}).v==='banished') return; if(m.st==='slain') g.slain.push(m); else if(m.st==='fled') g.fled.push(m);
     else (cornered(m)?g.corn:g.up).push(m); });
-  FIN={picks:new Set(g.slain.map(m=>m.id)),tab:'review',busy:false};
+  FIN={picks:new Set([...g.slain,...g.fled].map(m=>m.id)),tab:'review',busy:false};
   const row=m=>`<label class="fr"><input type="checkbox" ${FIN.picks.has(m.id)?'checked':''}
       onchange="this.checked?FIN.picks.add(${m.id}):FIN.picks.delete(${m.id});preview()">
-    <span><b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> ${esc(m.ttl)}${signersOf(m.id).hand==='auto'?' <span class="autot">🤖 signed on auto, have a look</span>':''}<span class="dbt" id="dbt${m.id}"></span></span></label>`;
+    <span>${m.st==='fled'?'':`<b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> `}${esc(m.ttl)}${m.st!=='fled'&&signersOf(m.id).hand==='auto'?' <span class="autot">🤖 signed on auto, have a look</span>':''}<span class="dbt" id="dbt${m.id}"></span></span></label>`;
   const part=(t,ms,h)=>ms.length?`<div class="exhl">${t} (${ms.length})</div><div class="hintline" style="margin:0 0 4px">${h}</div>${ms.map(row).join('')}`:'';
   const d=dark(), posted=S.ending&&S.ending.url;
   document.getElementById('sheet').innerHTML=`<div class="fin">
@@ -584,6 +584,7 @@ async function openFinish(){
      ${part('💀 Confirmed',g.slain,'Signed by everyone. These are findings.')}
      ${part('⚖️ Cornered',g.corn,'Not everyone signed. Off unless you add them, and then they go in as questions.')}
      ${part('👾 Still standing',g.up,'Nobody settled these. Off unless you want to ask.')}
+     ${part('🌫️ Checked and cleared',g.fled,'Not bugs. The review lists what was checked, and why it is fine.')}
      ${!g.slain.length&&!g.corn.length&&!g.up.length?'<div class="hintline">No findings. The review will say what was checked.</div>':''}
      ${d.length?`<div class="hintline">🌑 ${d.length} file${d.length>1?'s':''} nobody entered. The review names ${d.length>1?'them':'it'}.</div>`:''}
      <div class="exhl" style="margin-top:12px">In your words</div>
