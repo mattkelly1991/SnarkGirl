@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [Unreleased]
+
+### Added
+
+- **The Delve** (`snark-delve`): a co-op RPG PR review on a live local board.
+  SnarkGirl is the DM, the user plays a character alongside AI teammates,
+  findings are monsters whose HP is evidence still needed, and combat is an
+  argument the code gets to answer. A kill needs the finder, the user and
+  SnarkGirl on record, and the board enforces it.
+  - The party explores all at once, then huddles to back, refute or build on
+    each other's findings. The turn cannot come back until they have.
+  - It opens in a tavern. SnarkGirl explains what the PR is for, then the player
+    picks a model level and one to four teammates from seven classes, or lets
+    her pick. Where the host has several vendors, each teammate gets a
+    different one.
+  - The PR's real size decides the place, from a cellar to a dragon's lair.
+  - A lobby lists every delve. Start, resume, finish and remove them by asking
+    SnarkGirl, or open and remove them in the browser.
+  - Finishing previews the review, then saves it as markdown or posts it to the
+    PR with inline comments.
+
 ## [1.24.1] - 2026-12-15
 
 ### Fixed

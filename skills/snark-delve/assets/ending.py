@@ -1,0 +1,224 @@
+"""The Delve — the ending: the board, turned into a review.
+
+Two documents come out of one board:
+  report()  everything, as a markdown file for the user
+  review()  what the user chose to say, as a GitHub PR review: findings that sit
+            on a changed line become inline comments, the rest goes in the body
+
+The board's preview calls the same functions, so what the user reads before
+pressing the button is exactly what gets sent.
+"""
+import json, os, re, subprocess, time
+
+import board as B
+import delve
+
+SEV = {'high': 'CRITICAL', 'med': 'MAJOR', 'low': 'MINOR'}
+EVENTS = ('COMMENT', 'REQUEST_CHANGES', 'APPROVE')
+STANCE = {'back': 'agrees', 'refute': 'disagrees', 'build': 'adds'}
+
+
+def unping(t):
+    """GitHub notifies whoever follows an at-sign, so prose never carries one."""
+    return re.sub(r'@(?=\w)', '', str(t or ''))
+
+
+def prose(t):
+    return ' '.join(unping(t).split())
+
+
+def names(st):
+    out = {p['id']: p['n'] for p in st['party']}
+    out.update(sg='SnarkGirl', hand='The Hand')
+    return out
+
+
+def where(m):
+    return '`%s%s`' % (m.get('file'), ':%s' % m['no'] if m.get('no') else '')
+
+
+def fenced(text):
+    text = str(text or '')
+    f = '`' * max(3, 1 + max([len(x) for x in re.findall('`+', text)] + [0]))
+    return [f, text, f, '']
+
+
+def argument(st, m):
+    """Who said what about it, in order."""
+    who, L = names(st), []
+    for t in m.get('takes', []):
+        L.append('- **%s** (%s): %s' % (who.get(t['who'], t['who']), STANCE[t['stance']], prose(t['text'])))
+    for b in st['bouts'].get(str(m['id']), []):
+        if b.get('claim'):
+            L.append('- **%s:** %s' % (who.get(b['by'], b['by']), prose(b['claim'])))
+        if b.get('defence'):
+            L.append('- **In its defence:** %s' % prose(b['defence']))
+    return L
+
+
+def groups(st):
+    up = B.live_monsters(st)
+    return {
+        'slain': [m for m in st['monsters'] if m['st'] == 'slain'],
+        'cornered': [m for m in up if B.cornered(m)],
+        'standing': [m for m in up if not B.cornered(m)],
+        'fled': [m for m in st['monsters'] if m['st'] == 'fled'],
+        'banished': [m for m in st['monsters'] if B.alive(m) and B.banished(st, m)],
+    }
+
+
+def cleared(ms):
+    return ['- **%s** %s: %s' % (prose(m['ttl']), where(m), prose(m.get('cleared') or m['why']))
+            for m in ms]
+
+
+def coverage(st):
+    dark = B.unexplored(st)
+    L = ['## Coverage', '', '%d of %d files entered.' % (len(st['rooms']) - len(dark), len(st['rooms'])), '']
+    if dark:
+        L += ['**Unexplored:**', ''] + ['- `%s`' % f for f in dark] + ['']
+    return L
+
+
+# ---------------------------------------------------------------- the file
+def report(st, note=''):
+    pr, g, who = st['pr'], groups(st), names(st)
+
+    def full(m):
+        L = ['### %s: %s' % (SEV.get(m['sev'], m['sev']), prose(m['ttl'])), '',
+             where(m), '', prose(m['why']), ''] + fenced(m.get('ev')) + argument(st, m)
+        if m['st'] == 'slain':
+            L += ['', 'Signed by %s.' % ', '.join(
+                who.get(w, w) for w in st['sign'].get(str(m['id']), {}))]
+        return L + ['']
+
+    def section(title, ms, why=None):
+        L = ['## %s (%d)' % (title, len(ms)), ''] + ([why, ''] if ms and why else [])
+        for m in ms:
+            L += full(m)
+        return L
+
+    out = ['# The Delve: PR #%s' % pr.get('number'), '',
+           '%s (head `%s`, %d rounds)' % (prose(pr.get('title')), pr.get('sha'), st['round']), '']
+    played = ['%s (%s)' % (p['n'], p['model']) for p in st['party'] if p.get('model')]
+    if played:
+        out += ['Reviewed with %s.' % ', '.join(played), '']
+    if note.strip():
+        out += [unping(note.strip()), '']
+    out += section('Confirmed', g['slain'])
+    out += section('Open questions', g['cornered'], 'No defence left, but not everyone has signed.')
+    out += section('Unresolved', g['standing'],
+                   'Raised and not settled. Treat these as leads, not findings.')
+    out += ['## Checked and cleared (%d)' % len(g['fled']), ''] + cleared(g['fled']) + ['']
+    if g['banished']:
+        out += ['## Not worth fixing (%d)' % len(g['banished']), '']
+        out += ['- **%s** %s: %s' % (prose(m['ttl']), where(m), prose(
+            st['verdicts'][str(m['id'])].get('note')) or 'no reason given') for m in g['banished']] + ['']
+    return '\n'.join(out + coverage(st))
+
+
+# ---------------------------------------------------------------- the PR review
+def on_a_changed_line(st, m):
+    """GitHub only takes inline comments on lines that are in the diff."""
+    lines = st['files'].get(m.get('file'), {}).get('lines', [])
+    i = m.get('line')
+    return i is not None and i < len(lines) and lines[i]['t'] in ('add', 'ctx')
+
+
+def default_picks(st):
+    """Confirmed bugs and open questions. Unsettled leads are opt-in."""
+    g = groups(st)
+    return [m['id'] for m in g['slain'] + g['cornered']]
+
+
+def review(st, picks=None, note='', event='COMMENT'):
+    if event not in EVENTS:
+        raise B.Refused('A review is one of: %s.' % ', '.join(EVENTS))
+    picks = default_picks(st) if picks is None else picks
+    g = groups(st)
+    known = {m['id'] for m in g['slain'] + g['cornered'] + g['standing']}
+    if not set(picks) <= known:
+        raise B.Refused('Only findings still on the board can go in the review.')
+
+    def write(m):
+        head = '**%s: %s**' % (SEV.get(m['sev'], m['sev']), prose(m['ttl']))
+        if m['st'] != 'slain':
+            head = '**Question: %s**' % prose(m['ttl'])
+        L = [head, '', prose(m['why']), ''] + fenced(m.get('ev'))
+        talk = argument(st, m)
+        if talk:
+            L += ['<details><summary>How we got there</summary>', ''] + talk + ['', '</details>', '']
+        return L
+
+    comments, body = [], []
+    if note.strip():
+        body += [unping(note.strip()), '']
+    chosen = [m for m in g['slain'] + g['cornered'] + g['standing'] if m['id'] in picks]
+    bugs = sum(1 for m in chosen if m['st'] == 'slain')
+    asks = len(chosen) - bugs
+    say = lambda n, one, many: '%d %s' % (n, one if n == 1 else many)
+    body += ['%s and %s.' % (say(bugs, 'confirmed issue', 'confirmed issues'),
+                             say(asks, 'open question', 'open questions')), '']
+    for m in chosen:
+        if on_a_changed_line(st, m):
+            comments.append({'path': m['file'], 'line': int(m['no']), 'side': 'RIGHT',
+                             'body': '\n'.join(write(m)).strip()})
+        else:
+            body += [where(m), ''] + write(m)
+    if g['fled']:
+        body += ['## Checked and cleared', ''] + cleared(g['fled']) + ['']
+    body += coverage(st) + ['Reviewed at `%s` in The Delve, with SnarkGirl.' % st['pr'].get('sha')]
+    return {'commit_id': st['pr'].get('head'), 'event': event,
+            'body': '\n'.join(body), 'comments': comments}
+
+
+def send(pr, payload):
+    """Post the review. Returns its URL, or raises Refused with GitHub's reason."""
+    try:
+        r = subprocess.run(['gh', 'api', '--method', 'POST', '--input', '-',
+                            'repos/%s/pulls/%s/reviews' % (pr['repo'], pr['number'])],
+                           input=json.dumps(payload), capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise B.Refused('Could not confirm the post (%s). Check the PR before trying again.' % e)
+    if r.returncode:
+        try:
+            e = json.loads(r.stdout)
+            why = '; '.join([e.get('message', '')] + [x if isinstance(x, str) else x.get('message', '')
+                                                      for x in e.get('errors', [])])
+        except (ValueError, AttributeError):
+            why = r.stderr.strip()
+        raise B.Refused('GitHub said no: %s' % why[:400])
+    return json.loads(r.stdout)['html_url']
+
+
+def finish(sid, picks=None, note='', post=None):
+    """Save the markdown, optionally post the review, and close the delve."""
+    path = delve.board_path(sid)
+    with B.transaction(path) as st:
+        if st['status'] == 'finished':
+            raise B.Refused('This delve is already finished. Reopen it to change the ending.')
+        if st['status'] == 'posting':
+            raise B.Refused('It is already being posted.')
+        old = st['ending'] or {}
+        if post and old.get('url') and old.get('head') == st['pr'].get('head'):
+            raise B.Refused('This was already posted: %s' % old['url'])
+        payload = review(st, picks, note, post) if post else None
+        text = report(st, note)
+        st['status'] = 'posting' if post else 'open'
+    try:
+        url = send(st['pr'], payload) if post else old.get('url')
+    except BaseException:
+        delve.reopen(sid)
+        raise
+    folder = os.path.join(delve.home(), 'reviews')
+    os.makedirs(folder, exist_ok=True)
+    md = os.path.join(folder, '%s-%s.md' % (sid, st['pr'].get('sha')))
+    with open(md, 'w', encoding='utf-8') as fh:
+        fh.write(text)
+    with B.transaction(path) as st:
+        st['status'] = 'finished'
+        st['actions'].append({'id': max([a['id'] for a in st['actions']] + [0]) + 1,
+                              'kind': 'finish', 'saved': md, 'posted': url, 'at': time.time()})
+        st['ending'] = {'md': md, 'url': url, 'head': st['pr'].get('head'), 'at': time.time()}
+    return st['ending']

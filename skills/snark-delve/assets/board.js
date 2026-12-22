@@ -7,14 +7,21 @@
  */
 const SEV = {high:'#ff6b6b', med:'#e8b44a', low:'#5ad8e0'};
 const SEVL = {high:'CRITICAL', med:'MAJOR', low:'MINOR'};
-const esc = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const esc = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+                                   .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+// a value inside an inline handler. File names come from whoever opened the PR.
+const jsq = v => esc(JSON.stringify(v));
 
 let S = null;                 // the board, straight from the server
-let cur = null, sel = null, pins = [], pi = -1, roaming = false;
-let lastSeen = -1, lastLog = 0, lastTurn = null;
+let cur = null, sel = null, pins = [], pi = -1;
+let lastSeen = -1, lastLog = null, lastTurn = null;
 let PEND = [];                // your messages, shown before the server confirms
 let TYPING = new Set();       // who is expected to answer
 let typingAt = 0;
+let down = false;             // did the last poll fail
+let shown = null;             // which file's code is on screen
+let OPEN = new Set();         // findings the reader has expanded
+let BEATS = Promise.resolve();
 
 const P   = () => Object.fromEntries((S.party||[]).map(p => [p.id, p]));
 const me  = () => (S.party||[]).find(p => p.id === 'hand') || {ap:0, apmax:5};
@@ -24,26 +31,33 @@ const verdictOf = m => (S.verdicts||{})[String(m.id)];
 const liveM = () => (S.monsters||[]).filter(m => alive(m) && (verdictOf(m)||{}).v !== 'banished');
 const cornered = m => m && m.hp <= 0 && alive(m);
 const myFight = () => (S.monsters||[]).find(m => (S.eng||{})[String(m.id)] === 'hand' && alive(m));
-const myTurn = () => S && S.turn === 'hand';
+const myTurn = () => S && S.turn === 'hand' && S.status === 'open';
 const boutsOf = id => (S.bouts||{})[String(id)] || [];
 const signersOf = id => (S.sign||{})[String(id)] || {};
 
 /* ===================== transport ===================== */
 async function pullState() {
-  const r = await fetch('/state', {cache:'no-store'});
+  const r = await fetch('state', {cache:'no-store'});
   S = await r.json();
   lastSeen = S.version;
   netOk();
   renderAll();
 }
+function take(b) {              // never let a slow response rewind the board
+  if (!b || b.version < lastSeen) return;
+  S = b; lastSeen = b.version; renderAll();
+}
 async function events() {
   for (;;) {
     try {
-      const r = await fetch('/events?since=' + lastSeen, {cache:'no-store'});
+      const r = await fetch('events?since=' + lastSeen, {cache:'no-store'});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       const b = await r.json();
-      netOk();
-      if (b && !b.idle && b.version > lastSeen) { S = b; lastSeen = b.version; renderAll(); }
+      if (down) { down = false; await pullState(); continue; }   // may be a different board now
+      if (!b.idle) take(b);
+      else { S.listening = b.listening; S.quiet = b.quiet; presence(); }
     } catch (e) {
+      down = true;
       netBad('Lost the table server. Nothing you do is reaching her.');
       await new Promise(r => setTimeout(r, 2000));
     }
@@ -52,22 +66,31 @@ async function events() {
 async function act(kind, payload) {
   const body = Object.assign({kind}, payload || {});
   try {
-    const r = await fetch('/act', {method:'POST', headers:{'Content-Type':'application/json'},
+    const r = await fetch('act', {method:'POST', headers:{'Content-Type':'application/json'},
                                    body: JSON.stringify(body)});
     const j = await r.json();
-    if (j.refused) { S = j.board; lastSeen = S.version; renderAll(); refuse(j.refused); return false; }
-    S = j.board; lastSeen = S.version; renderAll();
-    netOk('sent ' + kind);
+    if (!j.board) throw new Error(j.error || 'HTTP ' + r.status);
+    take(j.board);
+    if (j.refused) { refuse(j.refused); return false; }
+    netOk();
     return true;
   } catch (e) { netBad('Send failed (' + e.message + '). Your ' + kind + ' did not reach her.'); return false; }
 }
-function netOk(msg) {
-  // the pill reflects the connection, not whether there was a message to show
-  conn.textContent = '● table live'; conn.className = 'pill wt';
-  const n = document.getElementById('net'); if (!n) return;
-  if (!msg) { n.className = 'netbar'; n.innerHTML = ''; return; }
-  n.className = 'netbar ok'; n.innerHTML = '✅ ' + esc(msg) + ' — SnarkGirl has it';
-  clearTimeout(netOk._t); netOk._t = setTimeout(() => { n.className = 'netbar'; n.innerHTML=''; }, 3000); }
+/* She only listens between moves. Off the line for a bit is thinking; for five
+   minutes, or never on it at all, is gone. The poll refreshes this every 25s. */
+let quietSince = 0;
+function presence() {
+  if (down || !S) return;
+  const quiet = S.status === 'open' && myTurn() && !S.listening;
+  if (!quiet) quietSince = 0; else if (!quietSince) quietSince = Date.now();
+  const off = quiet && Date.now() - quietSince > 30000, away = off && S.quiet > 300;
+  if (S.stage === 'tavern') return;
+  conn.textContent = S.status !== 'open' ? '🏁 finished' : away ? '🕯️ SnarkGirl is away' : off ? '🕯️ SnarkGirl is thinking' : '● table live';
+  conn.className = 'pill ' + (away ? 'off' : 'wt');
+  conn.title = away ? `Nobody is listening. Tell her: "resume the delve for #${S.pr.number}"` : ''; }
+function netOk() {
+  presence();
+  const n = document.getElementById('net'); n.className = 'netbar'; n.innerHTML = ''; }
 function netBad(msg) { const n = document.getElementById('net'); if (n) {
     n.className = 'netbar bad'; n.innerHTML = '⛔ <b>' + esc(msg) + '</b>'; }
   conn.textContent = '○ server down'; conn.className = 'pill off'; }
@@ -98,26 +121,27 @@ function toggleSfx(){ SFX=!SFX; localStorage.setItem('delve_sfx', SFX?'1':'0');
   if(SFX) beep('banter'); T(SFX?'🔊 Sound on.':'🔇 Muted.'); }
 
 /* ===================== refs: monsters, people, #file:line ===================== */
-const WHO = {oracle:'oracle',ranger:'ranger',delver:'delver',sg:'sg',snarkgirl:'sg',dm:'sg',all:'all',party:'all',everyone:'all'};
+const ALIAS = {sg:'sg',snarkgirl:'sg',dm:'sg',all:'all',party:'all',everyone:'all'};
+const whoIs = w => ALIAS[w] || ((S.party||[]).some(p=>p.id===w&&w!=='hand') ? w : null);
 const nameOf = k => k==='sg' ? {ic:'🕯️',n:'SnarkGirl',col:'#ff6b9d'}
                   : k==='all' ? {ic:'👥',n:'everyone',col:'#9b90b4'} : (P()[k]||{ic:'?',n:k,col:'#888'});
 const shortOf = f => f.split('/').pop();
 const fileByShort = s => { const r=(S.rooms||[]).find(x=>x.short.toLowerCase()===s.toLowerCase()); return r?r.f:null; };
 function idxOfLine(file,n){ const F=(S.files||{})[file]; if(!F) return null;
   for(let i=0;i<F.lines.length;i++) if(String(F.lines[i].n)===String(n)) return i; return null; }
-function chipMentions(t){ return esc(t).replace(/@([a-z]+)/gi,(m,w)=>{ const k=WHO[w.toLowerCase()];
+function chipMentions(t){ return esc(t).replace(/@([a-z]+)/gi,(m,w)=>{ const k=whoIs(w.toLowerCase());
   if(!k) return m; const p=nameOf(k);
   return `<span class="ment" style="background:${p.col}22;color:${p.col}">@${p.n}</span>`; }); }
 function chipRefs(html){ return html.replace(/#([A-Za-z0-9._-]+)(?::(\d+))?/g,(m,f,n)=>{
   const full=fileByShort(f); if(!full) return m;
-  return `<span class="fref" onclick="gotoRef('${full}',${n||'null'})">#${f}${n?':'+n:''}</span>`; }); }
+  return `<span class="fref" onclick="gotoRef(${jsq(full)},${n||'null'})">#${f}${n?':'+n:''}</span>`; }); }
 function linkify(t){ return chipRefs(String(t).replace(/\[\[(m|p|file):([^|\]]+)\|([^\]]+)\]\]/g,(x,k,id,lbl)=>{
   let col='#5ad8e0';
   if(k==='m'){ const m=mon(id); col = m ? (alive(m)?SEV[m.sev]:'#8a8a8a') : '#888'; }
   if(k==='p') col=(P()[id]||{}).col||'#888';
   return `<span class="ref r-${k}" style="color:${col}" data-k="${k}" data-id="${esc(id)}"
     onmouseenter="tipOn(event)" onmousemove="tipMove(event)" onmouseleave="tipOff()"
-    onclick="refGo('${k}','${esc(id)}')">${lbl}</span>`; })); }
+    onclick="refGo('${k}',${jsq(id)})">${lbl}</span>`; })); }
 function gotoRef(file,n){ go(file); if(n!=null){ const i=idxOfLine(file,n);
   if(i!==null) setTimeout(()=>flash(i),120); else T('Line '+n+' is not in this diff.'); } }
 function refGo(k,id){ tipOff();
@@ -147,7 +171,7 @@ function tipOn(e){ const el=e.currentTarget, k=el.dataset.k, id=el.dataset.id; l
        <div class="mt"><span>⚡ ${p.ap}/${p.apmax}</span><span>· 🎲 ${esc(p.roll||'')}</span><span>· ${n} standing</span></div>
        <div class="go2">click for their sheet</div>`; }
   else { const r=(S.rooms||[]).find(x=>x.f===id); if(!r) return;
-    h=`<div class="th2"><span class="ti">▣ ${r.short}</span></div>
+    h=`<div class="th2"><span class="ti">▣ ${esc(r.short)}</span></div>
        <div class="wy">+${r.adds} / -${r.dels}${r.n?` · ${r.n} monster${r.n===1?'':'s'} here`:' · clear'}</div>
        <div class="go2">click to open</div>`; }
   tip.innerHTML=h; tip.classList.add('on'); tipMove(e); }
@@ -159,21 +183,26 @@ function tipOff(){ tip.classList.remove('on'); }
 
 /* ===================== rooms & code ===================== */
 function rooms(){
-  tabs.innerHTML=(S.rooms||[]).map(r=>`<div class="tab" data-f="${r.f}" onclick="go('${r.f}')">${r.short}${r.n?`<span class="b">${r.n}</span>`:''}</div>`).join('');
-  if(!cur && S.rooms && S.rooms.length) cur = S.rooms[0].f;
+  if((!cur || !(S.files||{})[cur] && !(S.monsters||[]).some(m=>m.file===cur)) && (S.rooms||[]).length) cur=S.rooms[0].f;
+  tabs.innerHTML=(S.rooms||[]).map(r=>`<div class="tab ${r.f===cur?'on':''}" data-f="${esc(r.f)}" onclick="go(${jsq(r.f)})">${esc(r.short)}${r.n?`<span class="b">${r.n}</span>`:''}</div>`).join('');
 }
+/* Rebuilding the code on every board update would throw away a half-written
+   issue and the reader's place, so an update only redraws the findings. */
 function go(f,fid){ if(!f) return; cur=f;
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.f===f));
   const F=(S.files||{})[f], R=(S.rooms||[]).find(r=>r.f===f)||{adds:0,dels:0,n:0};
-  vp.textContent=f; vs.textContent=`+${R.adds} / -${R.dels}  ·  ${R.n} monster${R.n===1?'':'s'}`;
-  if(!F){ code.innerHTML='<div style="padding:30px;color:#6a5f84">Not part of this diff.</div>'; return; }
-  pins=[]; (S.monsters||[]).filter(x=>x.file===f&&x.line!=null).forEach(x=>pins.push(x.line));
-  pins.sort((a,b)=>a-b); pi=-1;
-  code.innerHTML=F.lines.map((L,i)=>`<div class="lw"><div class="ln ${L.t}" id="L${i}" data-i="${i}">
+  vp.textContent=f; vs.textContent=F?`+${R.adds} / -${R.dels}  ·  ${R.n} monster${R.n===1?'':'s'}`:'not part of this diff';
+  if(shown!==f){ shown=f; pi=-1; dragA=dragB=null;
+    code.innerHTML='<div id="Ttop"></div>'+(F?F.lines.map((L,i)=>`<div class="lw"><div class="ln ${L.t}" id="L${i}" data-i="${i}">
     <span class="g"></span><span class="n"><span class="plus" onclick="event.stopPropagation();compose(${i},${i})" title="raise an issue on this line">+</span>${L.n}</span>
-    <span class="c">${esc(L.c)||' '}</span></div><div class="th" id="T${i}"></div></div>`).join('');
-  wireDrag(); anno();
-  if(fid!==undefined){ const m=mon(fid); if(m&&m.line!=null) flash(m.line); } }
+    <span class="c">${esc(L.c)||' '}</span></div><div class="th" id="T${i}"></div></div>`).join('')
+    :'<div style="padding:30px;color:#6a5f84">This PR did not touch this file. The finding above is about what the change does to it.</div>');
+    code.scrollTop=0; wireDrag(); }
+  pins=(S.monsters||[]).filter(x=>x.file===f&&x.line!=null).map(x=>x.line).sort((a,b)=>a-b);
+  anno();
+  if(fid!==undefined){ const m=mon(fid); if(!m) return; OPEN.add(m.id); anno();
+    if(m.line!=null) flash(m.line);
+    const n=code.querySelector(`.fnote[data-m="${m.id}"]`); if(n) n.scrollIntoView({block:'center',behavior:'smooth'}); } }
 function flash(i){ const el=document.getElementById('L'+i); if(!el) return;
   el.scrollIntoView({block:'center',behavior:'smooth'});
   el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
@@ -181,15 +210,17 @@ function jumpPin(d){ if(!pins.length){T('Nothing in this room.');return}
   pi=(pi+d+pins.length)%pins.length; flash(pins[pi]); }
 
 function anno(){
-  code.querySelectorAll('.th').forEach(t=>[...t.children].forEach(c=>{ if(!c.classList.contains('cmp')) c.remove(); }));
-  const fb=code.querySelector('.filebar'); if(fb) fb.remove();
-  (S.monsters||[]).filter(m=>m.file===cur&&m.line!=null).forEach(m=>{
-    const host=document.getElementById('T'+m.line); if(!host) return;
-    const p=P()[m.by]||{ic:'?',n:m.by,col:'#888'}, col=alive(m)?SEV[m.sev]:'#8a8a8a', vd=verdictOf(m);
+  code.querySelectorAll('.fnote').forEach(n=>n.remove());
+  code.querySelectorAll('.ln .g').forEach(g=>{ g.textContent=''; g.style.background=''; });
+  (S.monsters||[]).filter(m=>m.file===cur).forEach(m=>{
+    // no line in the diff: it goes on top of the room rather than nowhere
+    const host=document.getElementById(m.line!=null?'T'+m.line:'Ttop'); if(!host) return;
+    const p=P()[m.by]||nameOf(m.by), col=alive(m)?SEV[m.sev]:'#8a8a8a', vd=verdictOf(m);
     const d=document.createElement('div');
-    d.className='fnote '+m.st+' '+(vd?vd.v+' ':'')+(sel===m.id?'open':'');
-    d.style.borderLeftColor=col;
-    d.onclick=e=>{ if(e.target.tagName!=='BUTTON') d.classList.toggle('open'); };
+    d.className='fnote '+m.st+' '+(vd?vd.v+' ':'')+(OPEN.has(m.id)?'open':'');
+    d.dataset.m=m.id; d.style.borderLeftColor=col;
+    d.onclick=e=>{ if(e.target.closest('button')) return;
+      d.classList.toggle('open') ? OPEN.add(m.id) : OPEN.delete(m.id); };
     const sg=signersOf(m.id);
     d.innerHTML=`<div class="r1"><div class="av" style="background:${p.col}1a">${p.ic}</div>
       <div class="ttl"><span class="mn" style="color:${col}">${esc(m.name)}</span> — ${esc(m.ttl)}</div>
@@ -197,45 +228,64 @@ function anno(){
       <div class="sv" style="background:${col}22;color:${col}">${stLabel(m)}</div></div>
       <div class="meta">${hpbar(m)}<span>${m.hp}/${m.max} HP</span>
        <span style="color:${p.col}">· drawn by ${p.n}</span>
+       ${m.line==null?'<span>· no line in this diff</span>':''}
        ${(S.eng||{})[String(m.id)]&&alive(m)?`<span style="color:#ff6b6b">· ⚔️ engaged by ${nameOf(S.eng[String(m.id)]).n}</span>`:''}
        ${m.hand?'<span style="color:#ff9f45">· ✋ only a live run damages it</span>':''}
        ${m.st==='slain'?`<span style="color:#7ddb8f">· 💀 ${Object.keys(sg).length} signed</span>`:''}
        ${m.st==='fled'?'<span style="color:#9b90b4">· 🌫️ no kill, no loss</span>':''}
        <span style="opacity:.6">· click to expand</span></div>
       <div class="body"><div class="why">${esc(m.why)}</div><div class="ev">${esc(m.ev)}</div>
-      ${bouts(m,col)}
+      ${m.cleared?`<div class="why">🌫️ ${esc(m.cleared)}</div>`:''}
+      ${takes(m)}${bouts(m,col)}
       <div class="btns">${btns(m)}</div></div>`;
     host.appendChild(d);
     const ln=document.getElementById('L'+m.line);
     if(ln){ const g=ln.querySelector('.g');
       g.textContent = alive(m) ? (cornered(m)?'⚖️':'👾') : (m.st==='slain'?'💀':'🌫️');
-      g.style.background=col+'22'; } });
-  const loose=(S.monsters||[]).filter(m=>m.file===cur&&m.line==null);
-  if(loose.length){ const b=document.createElement('div'); b.className='filebar';
-    b.innerHTML=loose.map(m=>`<b>${(P()[m.by]||{ic:''}).ic} ${esc(m.name)}</b> — ${esc(m.ttl)}`).join('<br>')+
-      `<br><span style="opacity:.6">(about code this PR didn't change, so it has no line in the diff)</span>`;
-    code.insertBefore(b, code.firstChild); } }
+      g.style.background=col+'22'; } }); }
 function bouts(m,col){ const h=boutsOf(m.id); if(!h.length) return '';
   return `<div class="bouts inl">`+h.map(b=>{
     const who = b.by==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : (P()[b.by]||{ic:'👾',n:'',col:col});
-    return `<div class="bt ${b.by==='hand'?'you':'party'}"><b style="color:${who.col}">${who.ic} ${who.n}</b> ${esc(b.claim)}</div>
-     ${b.defence?`<div class="bt mon" style="border-color:${col}55"><b style="color:${col}">👾 ${esc(m.name)}</b> ${esc(b.defence)}
+    return `<div class="bt ${b.by==='hand'?'you':'party'}" ${b.claim?'':'hidden'}><b style="color:${who.col}">${who.ic} ${who.n}</b> ${esc(b.claim)}</div>
+     ${b.defence===''?'':b.defence?`<div class="bt mon" style="border-color:${col}55"><b style="color:${col}">👾 ${esc(m.name)}</b> ${esc(b.defence)}
        <span class="res ${b.dmg>0?'hit':'miss'}">${b.dmg>0?'−'+b.dmg+' HP':'held'}</span></div>`
       :`<div class="bt pend2">👾 composing an answer…</div>`}`; }).join('')+`</div>`; }
-function btns(m){ const vd=verdictOf(m), mine=(S.eng||{})[String(m.id)]==='hand';
-  if(!alive(m)) return `<button onclick="event.stopPropagation();askAbout(${m.id})">💬 ask about it</button>`;
-  if(cornered(m)) return `<button class="callb" onclick="event.stopPropagation();callPanel(${m.id})">⚖️ call it — is this really a bug?</button>`;
-  if(mine) return `<button onclick="event.stopPropagation();openAttack(${m.id})">🗡️ press the argument <i>1 AP</i></button>
-    <button onclick="event.stopPropagation();act('flee',{monster:${m.id}})">🏳️ flee <i>1 AP</i></button>`;
-  return `<button onclick="event.stopPropagation();act('engage',{monster:${m.id}})">⚔️ engage <i>2 AP · ends turn</i></button>
-    <button onclick="event.stopPropagation();askAbout(${m.id})">💬 ask</button>`; }
+/* Every button that spends a turn is built here, so "not now" looks the same
+   everywhere: greyed out, with the reason on hover. The server still decides. */
+function actBtn(label, cost, js, cls){
+  const why = S.status!=='open' ? 'This delve is finished.'
+            : !myTurn() ? 'The party is acting. Your turn is next.'
+            : me().ap<cost ? `Costs ${cost} AP and you have ${me().ap}.` : '';
+  return `<button class="${cls||''}" ${why?`disabled title="${why}"`:''} onclick="event.stopPropagation();${js}">${label}
+    <i>${cost?cost+' AP':'free'}</i></button>`; }
+function btns(m){
+  const ask=`<button onclick="event.stopPropagation();askAbout(${m.id})">💬 ask</button>`;
+  if((verdictOf(m)||{}).v==='banished') return '';
+  if(!alive(m)) return ask;
+  const mine=(S.eng||{})[String(m.id)]==='hand', out=[];
+  if(cornered(m)) out.push(signersOf(m.id).hand ? '<span class="onrec">✋ you are on record</span>'
+                                                : actBtn('⚖️ call it: is this really a bug?',0,`callPanel(${m.id})`,'callb'));
+  else if(mine){
+    out.push(m.hand ? actBtn('⚗️ run something at it',1,'openRun()','go')
+                    : actBtn('🗡️ press the argument',1,`openAttack(${m.id})`,'go'));
+    if(!m.hand) out.push(actBtn('🙋 ask for help',1,`askHelp(${m.id})`)); }
+  else if(!myFight()) out.push(actBtn('⚔️ engage, ends your turn',2,`act('engage',{monster:${m.id}})`,'go'));
+  if(mine) out.push(actBtn('🏳️ flee',1,`act('flee',{monster:${m.id}})`), actBtn('🔥 banish',1,`banish(${m.id})`));
+  return out.join('')+ask; }
+function banish(id){ const n=prompt('Banish: why is this not worth fixing?',''); if(n===null) return;
+  act('banish',{monster:id,note:n}); }
+const STANCE={back:['👍','backs it','#7ddb8f'],refute:['🛑','disagrees','#ff8f8f'],build:['🧩','adds','#5ad8e0']};
+const takes = m => (m.takes||[]).length ? `<div class="takes">`+m.takes.map(t=>{ const p=nameOf(t.who), x=STANCE[t.stance];
+  return `<div class="tk"><b style="color:${p.col}">${p.ic} ${p.n}</b> <span style="color:${x[2]}">${x[0]} ${x[1]}</span> ${esc(t.text)}</div>`; }).join('')+`</div>` : '';
+const takeChips = m => (m.takes||[]).map(t=>`<span class="chip" title="${esc(nameOf(t.who).n+': '+t.text)}"
+  style="background:${STANCE[t.stance][2]}22;color:${STANCE[t.stance][2]}">${nameOf(t.who).ic}${STANCE[t.stance][0]}</span>`).join('');
 
 /* ===================== monsters pane ===================== */
 function board(){
   const up=liveM(); bc.textContent=up.length+' up';
   const ban=(S.monsters||[]).filter(m=>(verdictOf(m)||{}).v==='banished');
   const order=[...(S.monsters||[])].filter(m=>(verdictOf(m)||{}).v!=='banished')
-    .sort((a,b)=>(alive(b)-alive(a))||(a.hp-b.hp));
+    .sort((a,b)=>(alive(b)-alive(a))||((S.eng||{})[b.id]==='hand')-((S.eng||{})[a.id]==='hand')||(a.hp-b.hp));
   document.getElementById('board').innerHTML = order.map(m=>{
     const p=P()[m.by]||{ic:'?',n:m.by,col:'#888'}, col=alive(m)?SEV[m.sev]:'#8a8a8a', vd=verdictOf(m);
     const sg=Object.keys(signersOf(m.id)).length;
@@ -249,7 +299,8 @@ function board(){
       ${m.hand?'<span class="chip" style="background:#3a2d15;color:#e8b44a">✋only you</span>':''}
       ${m.st==='slain'?`<span class="chip" style="background:#1d3326;color:#7ddb8f">💀 ${sg} signed</span>`:''}
       ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled · no loss</span>':''}
-      ${vd?`<span class="vch d">SET ASIDE</span>`:''}</div></div>`; }).join('')
+      ${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
+      ${sel===m.id||cornered(m)||(S.eng||{})[String(m.id)]==='hand'&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
     + (ban.length?`<div class="banbox" onclick="this.classList.toggle('open')">
         🔥 <b>${ban.length} banished</b> — not worth fixing<span style="float:right;opacity:.6">show</span>
         <div class="banlist">${ban.map(m=>`<div>${esc(m.name)} — <i>${esc((verdictOf(m)||{}).note||'no reason given')}</i></div>`).join('')}</div></div>`:''); }
@@ -260,16 +311,18 @@ function renderBag(){
     return `<div class="item ${it.equipped?'eq':''}"><div class="ii">${it.ic||'🎁'}</div><div class="ib">
       <div class="iname">${esc(it.n)}${it.qty>1?' ×'+it.qty:''}${it.equipped?'<span class="eqt">EQUIPPED</span>':''}</div>
       <div class="iuse">${esc(it.use||'')}</div><div class="ifrom">dropped by ${esc(it.from||'?')}</div></div>
-      ${it.kind==='accessory'?'':'<span class="iq">free to use</span>'}</div>`; }).join('')
+      ${it.kind==='accessory'?'<span class="iq">always on</span>':actBtn('Use',0,`act('item',{item:${jsq(k)}})`,'use')}</div>`; }).join('')
     : `<div class="empty2">Pack is empty. Monsters drop loot when they are <b>slain</b> — not when they flee.</div>`; }
 
 /* ===================== banter ===================== */
 function dlgR(){
-  const L=(S.log||[]).concat(PEND);
+  const L=(S.log||[]).concat(PEND), box=document.getElementById('p-banter');
+  const follow = L.length!==dlgR.n || box.scrollHeight-box.scrollTop-box.clientHeight<60;
+  dlgR.n=L.length;
   dlg.innerHTML = L.map(e=>{
     const who = e.who==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : nameOf(e.who);
     const body = e.kind==='turn'
-      ? `<div class="tx">${linkify(e.one||e.text)}</div>
+      ? `<div class="tx">${linkify(esc(e.one||e.text))}</div>
          ${e.one&&e.text?`<div class="tx it">“${esc(e.text)}”</div>`:''}`
       : `<div class="tx">${e.icon?e.icon+' ':''}${chipRefs(chipMentions(e.text||''))}</div>`;
     const tag = e.pending ? '<span class="sending"><i></i><i></i><i></i> sending</span>'
@@ -284,113 +337,64 @@ function dlgR(){
           <div class="bd"><div class="nm" style="color:${p.col}">${p.n}</div>
           <div class="bub"><i></i><i></i><i></i></div></div></div>`; }).join('');
   qn2.textContent = L.filter(e=>e.who==='hand').length || '';
-  scrollBanter(); }
+  if(follow) scrollBanter(); }
 const scrollBanter = () => { const p=document.getElementById('p-banter');
   if(p) requestAnimationFrame(()=>{ p.scrollTop=p.scrollHeight; }); };
 function pane(p){ document.querySelectorAll('.rt').forEach(b=>b.classList.toggle('on',b.dataset.p===p));
   document.querySelectorAll('.pane').forEach(d=>d.classList.toggle('on',d.id==='p-'+p)); }
 
-/* ===================== the DM's turn, derived ===================== */
-function buildDM(){
-  const up=liveM().sort((a,b)=>a.hp-b.hp), fight=myFight(), ap=me().ap;
-  const corn=up.filter(cornered);
-  const weak=up.filter(m=>!(S.eng||{})[String(m.id)]&&!m.hand&&!cornered(m))[0];
-  const handOnly=up.filter(m=>m.hand&&!cornered(m))[0];
-  const ch=[];
-  corn.forEach(m=>ch.push({ic:'⚖️',t:'Call it on '+m.name,ap:0,kind:'call',mon:m.id,
-    d:`[[m:${m.id}|${esc(m.name)}]] has no defence left. That is <b>not</b> the same as being a real bug — somebody has to go on record. <b>Free</b>.`}));
-  if(fight){
-    ch.push({ic:'🗡️',t:'Fight '+fight.name,ap:1,k:fight.hand?'HAND':'',kind:'strike',mon:fight.id,
-      d:`[[m:${fight.id}|${esc(fight.name)}]] is on ${fight.hp}/${fight.max} HP.`+(fight.hand?' Only a live run damages it.':' Press the attack.')});
-    if(!fight.hand) ch.push({ic:'🙋',t:'Ask for help',ap:1,kind:'help',mon:fight.id,
-      d:'Call a teammate. <b>They decide on their turn</b> whether to come. Asking is not ordering.'});
-    ch.push({ic:'🏳️',t:'Flee',ap:1,kind:'flee',mon:fight.id,
-      d:'Break off <b>without prejudice</b>. It keeps its HP for someone else. <b>No reward</b> — you just stop paying for it.'});
-    ch.push({ic:'🔥',t:'Banish it',ap:1,kind:'banish',mon:fight.id,
-      d:'<b>Not worth fixing</b> and you never want to see it again. <b>No reward</b> — housekeeping, not a kill.'});
-  } else {
-    if(weak) ch.push({ic:'⚔️',t:'Engage '+weak.name,ap:2,kind:'engage',mon:weak.id,
-      d:`[[m:${weak.id}|${esc(weak.name)}]] is the weakest thing standing at ${weak.hp}/${weak.max}. Costs <b>2 AP</b> and <b>ends your turn</b>.`});
-    if(handOnly&&(!weak||handOnly.id!==weak.id)) ch.push({ic:'⚔️',t:'Engage '+handOnly.name,ap:2,k:'HAND',kind:'engage',mon:handOnly.id,
-      d:`[[m:${handOnly.id}|${esc(handOnly.name)}]] can only be hurt by you. 2 AP, ends your turn.`});
-    ch.push({ic:'🔦',t:'Scout a room',ap:1,kind:'scout',
-      d:'Read any file yourself, then hover a line and hit <b>+</b> to raise what you find.'});
-  }
-  ch.push({ic:'⚗️',t:'Run something',ap:1,k:'HAND',kind:'run',
-    d:'Stop arguing and find out. <b>Nobody else at this table has hands</b> — reading cannot settle a build question.'});
-  ch.push({ic:'🎒',t:'Use an item',ap:0,kind:'item',d:'Spend something from the pack. <b>Free</b>.'});
-
-  const bits=[];
-  const slain=(S.monsters||[]).filter(m=>m.st==='slain').length;
-  const fled=(S.monsters||[]).filter(m=>m.st==='fled').length;
-  if(corn.length) bits.push(`<em>${corn.length} cornered</em> — out of defences, waiting on somebody to say out loud that it is a real bug.`);
-  bits.push(`<em>${slain} slain</em>, ${fled} put to flight, <em>${up.length} still standing</em>.`);
-  if(fight) bits.push(`You are <em>in a fight</em>: [[m:${fight.id}|${esc(fight.name)}]] at ${fight.hp}/${fight.max}`
-    + (fight.hand?` — and <em>nobody at this table can help you</em>.`:` — the others may join on their own turns.`));
-  else if(weak) bits.push(`[[m:${weak.id}|${esc(weak.name)}]] is the softest target left at ${weak.hp} HP.`);
-  bits.push(ap>0?`You have <em>${ap} AP</em>. Spend it how you like; I am not your manager.`
-                :`You are <em>out of AP</em>. End the turn and let them move.`);
-  return {nar:bits.join(' '), choices:ch,
-          focus:[...new Set(up.slice(0,3).map(m=>m.file))]};
-}
-let DM={nar:'',choices:[],focus:[]};
+/* ===================== the strip: narration, or who is doing what ===================== */
+const ref = m => `[[m:${m.id}|${esc(m.name)}]]`;
+const dark = () => { const seen=new Set([...(S.visited||[]),...(S.monsters||[]).map(m=>m.file)]);
+  return (S.rooms||[]).filter(r=>!seen.has(r.f)); };
+const caveClear = () => (S.monsters||[]).length>0 && !liveM().length && !dark().length;
+function epilogue(){ const e=S.ending||{};
+  return `<div class="av">🏁</div><div class="nar"><em>This delve is finished.</em>
+    ${e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">Open the review on GitHub</a> · `:''}Saved to <code>${esc(e.md)}</code></div>
+    <button class="tg" onclick="reopen()">keep playing</button>`; }
+async function reopen(){ await send1('/reopen',{id:location.pathname.split('/')[2]}); }
+function narrate(){
+  const up=liveM().sort((a,b)=>a.hp-b.hp), fight=myFight(), corn=up.filter(cornered);
+  const weak=up.filter(m=>!(S.eng||{})[String(m.id)]&&!cornered(m))[0];
+  const n=st=>(S.monsters||[]).filter(m=>m.st===st).length;
+  const waitingOnYou=corn.filter(m=>!signersOf(m.id).hand), bits=[];
+  if(waitingOnYou.length) bits.push(`${waitingOnYou.map(ref).join(', ')} ${waitingOnYou.length>1?'are':'is'} <em>cornered</em> and waiting on your word.`);
+  if(fight&&!cornered(fight)) bits.push(`You are <em>in a fight</em> with ${ref(fight)}, ${fight.hp}/${fight.max} HP.`
+    +(fight.hand?' Only a live run can hurt it.':''));
+  else if(weak&&!fight) bits.push(me().ap>=2 ? `${ref(weak)} is the softest target at ${weak.hp} HP, or go read something and raise what you find.`
+                                             : `Not enough AP to open a fight. Raise something, or end your turn.`);
+  if(caveClear()) bits.push('<em>The '+(S.place?esc(S.place.n):'cave')+' is clear.</em> Nothing is standing and every room has been entered. Finish whenever you like.');
+  else if(!up.length) bits.push('Nothing is standing. Go read something and raise what you find, or finish here.');
+  bits.push(`<span class="tally">${n('slain')} slain · ${n('fled')} fled · ${up.length} standing</span>`);
+  return bits.join(' '); }
+function lanes(){
+  const P0=S.phase==='huddle'
+    ? ['The huddle','Everyone has heard everyone. Now they argue about it.']
+    : ['The party has scattered','All at once, and nobody can see what the others found yet.'];
+  const lane=p=>{ const mine=(S.progress||[]).filter(x=>x.who===p.id), last=mine[mine.length-1];
+    const run=last&&last.st==='run';
+    return `<div class="lane ${run?'run':last?'done':''}" style="--c:${p.col}"><span class="li2">${p.ic}</span>
+      <div><b>${p.n}</b><span>${last?esc(last.t):'getting ready'}${run?'<span class="dots"></span>':last?' ✓':''}</span></div></div>`; };
+  const sg=(S.progress||[]).filter(x=>x.who==='sg').pop();
+  return `<div class="ph"><b>${P0[0]}</b> ${sg?esc(sg.t):P0[1]}</div>
+    <div class="lanes">${(S.party||[]).filter(p=>p.id!=='hand').map(lane).join('')}</div>`; }
 function renderDM(){
-  DM=buildDM(); const ap=me().ap, mine=myTurn();
-  dmhead.innerHTML=`<div class="dmc"><div class="h"><div class="av">🕯️</div>
-    <div><div class="nm">SnarkGirl</div><div class="tg2">dungeon master</div></div>
-    <span style="flex:1"></span>
-    <span class="apbar">${'◆'.repeat(ap)}${'◇'.repeat(Math.max(0,me().apmax-ap))} <b>${ap}</b>/${me().apmax} AP</span>
-    <span class="tg2" style="color:var(--gold)">ROUND ${S.round}</span></div>
-    <div class="nar">${linkify(DM.nar)}</div>
-    <div class="fx">👁️ in play:${DM.focus.map(f=>`<b>${shortOf(f)}</b>`).join('')}</div></div>`;
-  hotwrap.innerHTML=DM.choices.map((x,i)=>`<button class="opt ${ap<x.ap?'broke':''}" onclick="choose(${i})"
-      onmouseenter="optTip(event,${i})" onmousemove="tipMove(event)" onmouseleave="tipOff()">
-      <div class="top"><span class="num">${i+1}</span><span class="ic">${x.ic}</span>
-      <span class="apc">${x.ap?'◆'.repeat(x.ap):'free'}</span>${x.k?`<span class="k">${x.k}</span>`:''}</div>
-      <div class="t">${esc(x.t)}</div></button>`).join('')
-    + `<button class="opt end" onclick="act('endturn',{})" onmouseenter="optTip(event,-1)"
-        onmousemove="tipMove(event)" onmouseleave="tipOff()">
-       <div class="top"><span class="num">${DM.choices.length+1}</span><span class="ic">🏁</span>
-       <span class="apc" style="color:#6a5f84">free</span></div><div class="t">End my turn</div></button>`;
-  hotwrap.classList.toggle('off',!mine);
-  turnp.textContent=mine?'your turn':'party acting'; turnp.className='turnpill '+(mine?'you':'them');
-  qi.placeholder=mine?'say something…  @someone  #file:line':'interject — steer her mid-turn…';
+  const mine=myTurn(), m=me(), over=S.status==='finished';
+  document.body.classList.toggle('theirs',!mine);
+  document.body.classList.toggle('over',over);
+  dmhead.innerHTML=mine ? `<div class="av">🕯️</div><div class="nar">${linkify(narrate())}</div>` : over ? epilogue() : lanes();
+  apbar.innerHTML=`${'◆'.repeat(m.ap)}${'◇'.repeat(Math.max(0,m.apmax-m.ap))} <b>${m.ap}</b>/${m.apmax} AP · R${S.round}`;
+  finb.hidden=over; finb.classList.toggle('glow',mine&&caveClear()); presence();
+  turnp.textContent=over?'finished':mine?'your turn':S.phase==='huddle'?'party huddle':'party acting';
+  turnp.className='turnpill '+(mine?'you':'them');
+  endb.disabled=!mine; endb.hidden=over; endb.textContent=mine?'⏭️ End turn':'⏳ Not your turn';
+  endb.title=mine?`You keep your ${m.ap} AP and gain 1 next round.`:'You can still steer from Banter.';
+  runb.disabled=!mine||m.ap<1; runb.title=mine?'Run a command in the PR worktree. Only you can.':'The party is acting. Your turn is next.';
+  document.querySelectorAll('.needturn').forEach(b=>{ b.disabled=!mine; });
+  qi.placeholder=mine?'say something…  @someone  #file:line':'interject, steer her mid-turn…';
   const cb=qi.closest('.chatbox'); if(cb) cb.classList.toggle('steer',!mine);
-  const sb=document.getElementById('sendb'); if(sb) sb.textContent=mine?'Say':'Steer';
-  document.querySelectorAll('.por').forEach(el=>el.classList.toggle('now', mine ? el.dataset.id==='hand' : el.dataset.id!=='hand'));
-  waiting(); applyFocus(!roaming);
-}
-function optTip(e,i){ const x = i<0
-  ? {ic:'🏁',t:'End my turn',ap:0,d:`Hand it to them. You keep your ${me().ap} unspent AP and gain 1 next round.`}
-  : DM.choices[i];
-  tip.innerHTML=`<div class="th2"><span style="font-size:17px">${x.ic}</span><span class="ti">${esc(x.t)}</span>
-    ${x.ap?`<span class="sv2" style="background:#3a2d15;color:#e8b44a">${x.ap} AP</span>`:'<span class="sv2" style="background:#1d3326;color:#7ddb8f">FREE</span>'}</div>
-    <div class="wy">${linkify(x.d)}</div>
-    <div class="go2">press ${i<0?DM.choices.length+1:i+1}${me().ap<(x.ap||0)?' · not enough AP':''}</div>`;
-  tip.classList.add('on'); tipMove(e); }
-function choose(i){ const x=DM.choices[i]; if(!x) return;
-  if(x.kind==='scout'){ roaming=true; applyFocus(false); T('🔦 Every room open. Hover a line and hit + to raise.'); return; }
-  if(x.kind==='item'){ openPack(); return; }
-  if(x.kind==='run'){ openRun(); return; }
-  if(x.kind==='strike'){ openAttack(x.mon); return; }
-  if(x.kind==='call'){ callPanel(x.mon); return; }
-  if(x.kind==='help'){ askHelp(x.mon); return; }
-  if(x.kind==='banish'){ const n=prompt('Banish — why is this not worth fixing?',''); if(n===null) return;
-    act('banish',{monster:x.mon,note:n}); return; }
-  act(x.kind,{monster:x.mon}); }
-function applyFocus(on){ document.querySelectorAll('.tab').forEach(t=>{
-  const f=DM.focus.includes(t.dataset.f); t.classList.toggle('dim',on&&!f); t.classList.toggle('fx',on&&f); }); }
-function waiting(){ const w=document.getElementById('waitwrap'); if(!w) return;
-  if(myTurn()){ w.innerHTML=''; return; }
-  const steps=(S.progress||[]).slice(-5);
-  const cu=steps.filter(s=>s.st==='run').slice(-1)[0];
-  const who=cu?nameOf(cu.who):{ic:'🕯️',n:'SnarkGirl',col:'#ff6b9d'};
-  w.innerHTML=`<div class="waiting"><div class="spin">
-    <svg viewBox="0 0 42 42"><circle class="trk" cx="21" cy="21" r="18"/><circle class="arc" cx="21" cy="21" r="18"/></svg>
-    <div class="av">${who.ic}</div></div>
-    <div class="bd3"><div class="t3" style="color:${who.col}">${cu?esc(cu.t):'The party is moving'}<span class="dots"></span></div>
-    ${steps.length?`<div class="steps">${steps.map(s=>`<div class="step ${s.st}"><span class="dot"></span>${esc(s.t)}</div>`).join('')}</div>`:''}
-    </div></div>`; }
+  sendb.textContent=mine?'Say':'Steer';
+  document.querySelectorAll('.por').forEach(el=>el.classList.toggle('now', mine ? el.dataset.id==='hand' : el.dataset.id!=='hand')); }
 
 /* ===================== panels ===================== */
 const LINES=[
@@ -454,38 +458,79 @@ function callPanel(id){ const m=mon(id); const s=signersOf(id);
       onclick="act('call',{monster:${id}});closeSheet()">✋ I am on record — it is real</button>`}
     <button class="cl" style="margin:0;flex:0 0 120px" onclick="closeSheet()">not yet</button></div>`;
   ov.classList.add('on'); }
-function openPack(){ const ks=Object.keys(S.items||{}).filter(k=>S.items[k].kind!=='accessory');
-  if(!ks.length){ T('🎒 Nothing usable in the pack.'); pane('bag'); return; }
-  document.getElementById('sheet').innerHTML=`
-   <div class="h"><div class="av" style="background:#3a2d15;border-color:#5c4820">🎒</div>
-    <div><div class="nm" style="color:var(--gold)">The Pack</div>
-    <div class="tg3">free action — you are on ${me().ap}/${me().apmax} AP</div></div></div>
-   <div style="margin-top:14px">${ks.map(k=>{const it=S.items[k];
-     return `<button class="pick" onclick="act('item',{item:'${k}'});closeSheet()">
-      <span class="pi">${it.ic||'🎁'}</span><span class="pb"><b>${esc(it.n)}${it.qty>1?' ×'+it.qty:''}</b>
-      <i>${esc(it.use||'')}</i></span><span class="pap">free</span></button>`;}).join('')}</div>
-   <button class="cl" onclick="closeSheet()">never mind</button>`;
-  ov.classList.add('on'); }
-const RUNS=[
- {ic:'🏗️',t:'Build it the way prod does',cmd:'npm ci && npm run build',d:'Settles every build-path claim at once.'},
- {ic:'🧪',t:'Run the tests',cmd:'npm test',d:'Find out whether they run, or skip.'},
- {ic:'📦',t:'Ask the package manager',cmd:'npm ls <pkg>',d:'One command. No more arguing about it.'}];
-function openRun(){ document.getElementById('sheet').innerHTML=`
+function openRun(){ const R=S.runs||[]; document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:#3a2d15;border-color:#5c4820">⚗️</div>
     <div><div class="nm" style="color:var(--gold)">Run something</div>
     <div class="tg3">in the worktree · 1 AP · nobody else at this table has hands</div></div></div>
    <div class="bl" style="margin-top:10px">Reading can only tell you what the code <i>says</i>.
     You are the only one who can find out what it <b>does</b>.</div>
-   <div style="margin-top:13px">${RUNS.map((r,i)=>`<button class="pick" onclick="document.getElementById('runbox').value=${JSON.stringify(r.cmd)}">
-     <span class="pi">${r.ic}</span><span class="pb"><b>${r.t}</b><i>${r.d}</i>
+   <div style="margin-top:13px">${R.map((r,i)=>`<button class="pick" onclick="pickRun(${i})">
+     <span class="pi">${r.ic}</span><span class="pb"><b>${esc(r.t)}</b><i>${esc(r.d)}</i>
      <code class="rcmd">${esc(r.cmd)}</code></span></button>`).join('')}</div>
-   <textarea id="runbox" class="atkbox" style="min-height:52px" placeholder="…or type any command to run in the worktree"></textarea>
-   <div class="hintline">It runs in the PR worktree, never in your own tree. Output comes back as evidence.</div>
+   <textarea id="runbox" class="atkbox" style="min-height:52px" placeholder="${R.length?'…or type':'Type'} any command to run in the worktree"></textarea>
+   <div class="hintline">It runs in the PR worktree, never in your own tree. This executes the PR author’s code on your machine.</div>
    <div style="display:flex;gap:7px;margin-top:10px">
-    <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700"
-      onclick="const c=document.getElementById('runbox').value.trim(); if(c){act('run',{cmd:c});closeSheet()}">Run it · 1 AP</button>
+    <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="sendRun()">Run it · 1 AP</button>
     <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">never mind</button></div>`;
   ov.classList.add('on'); }
+function pickRun(i){ const t=document.getElementById('runbox'); t.value=S.runs[i].cmd; t.focus(); }
+function sendRun(){ const c=document.getElementById('runbox').value.trim();
+  if(!c){ T('Type a command first.'); return; } closeSheet(); act('run',{cmd:c}); }
+/* ===================== the ending ===================== */
+let FIN=null;
+async function send1(url,body){ try{
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const x=await r.json(); if(x.error) throw new Error(x.error); return x;
+  }catch(e){ return {refused:'That did not go through ('+e.message+').'}; } }
+async function openFinish(){
+  const g={slain:[],corn:[],up:[]};
+  (S.monsters||[]).forEach(m=>{ if(m.st==='slain') g.slain.push(m); else if((verdictOf(m)||{}).v==='banished'||!alive(m)) return;
+    else (cornered(m)?g.corn:g.up).push(m); });
+  FIN={picks:new Set([...g.slain,...g.corn].map(m=>m.id)),tab:'review',busy:false};
+  const row=m=>`<label class="fr"><input type="checkbox" ${FIN.picks.has(m.id)?'checked':''}
+      onchange="this.checked?FIN.picks.add(${m.id}):FIN.picks.delete(${m.id});preview()">
+    <span><b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> ${esc(m.ttl)}</span></label>`;
+  const part=(t,ms,h)=>ms.length?`<div class="exhl">${t} (${ms.length})</div><div class="hintline" style="margin:0 0 4px">${h}</div>${ms.map(row).join('')}`:'';
+  const d=dark(), posted=S.ending&&S.ending.url;
+  document.getElementById('sheet').innerHTML=`<div class="fin">
+   <div class="h"><div class="av" style="background:#3a2d15;border-color:#5c4820">🏁</div>
+    <div><div class="nm" style="color:var(--gold)">Finish the delve</div>
+    <div class="tg3">pick what goes in the review, read it, then save it or post it</div></div></div>
+   <div class="fcols"><div class="fpick">
+     ${part('💀 Confirmed',g.slain,'Signed by everyone. These are findings.')}
+     ${part('⚖️ Cornered',g.corn,'Not signed yet. These go in as questions.')}
+     ${part('👾 Still standing',g.up,'Nobody settled these. Off unless you want to ask.')}
+     ${!g.slain.length&&!g.corn.length&&!g.up.length?'<div class="hintline">No findings. The review will say what was checked.</div>':''}
+     ${d.length?`<div class="hintline">🌑 ${d.length} file${d.length>1?'s':''} nobody entered. The review names ${d.length>1?'them':'it'}.</div>`:''}
+     <div class="exhl" style="margin-top:12px">In your words</div>
+     <textarea id="fnotebox" class="atkbox" placeholder="Optional. Goes at the top." oninput="clearTimeout(FIN.t);FIN.t=setTimeout(preview,350)"></textarea>
+   </div><div class="fprev">
+     <div class="ftabs"><button class="tg on" data-t="review" onclick="finTab('review')">PR review</button>
+       <button class="tg" data-t="md" onclick="finTab('md')">Markdown file</button></div>
+     <div id="fout"></div></div></div>
+   <div class="netbar" id="ferr"></div>
+   <div class="fact">
+     <button class="cl" onclick="closeSheet()">not yet</button><span style="flex:1"></span>
+     <button class="cl" id="fsave" onclick="finish(null)">📄 Save markdown only</button>
+     ${posted?`<span class="hintline">Already posted to the PR.</span>`:`
+     <select id="fev"><option value="COMMENT">Comment</option><option value="REQUEST_CHANGES">Request changes</option><option value="APPROVE">Approve</option></select>
+     <button class="cl go" id="fpost" onclick="finish(fev.value)">💬 Post to #${S.pr.number} as you</button>`}</div></div>`;
+  ov.classList.add('on'); preview(); }
+function finTab(t){ FIN.tab=t; document.querySelectorAll('.ftabs .tg').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); drawPreview(); }
+async function preview(){ const mine=FIN.n=(FIN.n||0)+1;
+  const x=await send1('preview',{picks:[...FIN.picks],note:fnotebox.value});
+  if(mine!==FIN.n) return; if(x.refused) return finErr(x.refused); finErr(''); FIN.x=x; drawPreview(); }
+function drawPreview(){ if(!FIN.x) return; const r=FIN.x.review, box=t=>`<pre>${esc(t)}</pre>`;
+  fout.innerHTML = FIN.tab==='md' ? box(FIN.x.md)
+    : `<div class="hintline">The review itself</div>${box(r.body)}`
+      + r.comments.map(c=>`<div class="hintline">Inline on <b>${esc(c.path)}:${c.line}</b></div>${box(c.body)}`).join(''); }
+function finErr(t){ ferr.className='netbar'+(t?' bad':''); ferr.textContent=t?'🚫 '+t:''; }
+async function finish(post){ if(FIN.busy) return; FIN.busy=true; finErr('');
+  document.querySelectorAll('.fact button').forEach(b=>b.disabled=true);
+  const x=await send1('finish',{picks:[...FIN.picks],note:fnotebox.value,post});
+  FIN.busy=false; document.querySelectorAll('.fact button').forEach(b=>b.disabled=false);
+  if(x.refused) return finErr(x.refused);
+  closeSheet(); take(x.board); beep('loot'); T(post?'💬 Posted, and saved.':'📄 Saved.'); }
 function sheet(id){ const p=P()[id]; if(!p) return; const mx=20;
   document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:${p.col}1a;border-color:${p.col}55">${p.ic}</div>
@@ -494,7 +539,7 @@ function sheet(id){ const p=P()[id]; if(!p) return; const mx=20;
    <div class="sg">${(p.stats||[]).map(s=>`<div><span class="k">${s[0]}</span>
     <span class="bar"><i style="width:${(+s[1]||0)/mx*100}%;background:${p.col}"></i></span>
     <span class="v" style="color:${p.col}">${s[1]}</span></div>`).join('')}</div>
-   <div class="bl">${esc(p.blurb)}</div><div class="rl">🎲 ${esc(p.roll||'not yet rolled')}</div>
+   <div class="bl">${esc(p.blurb)}</div>${p.model?`<div class="rl">🧠 played by ${esc(p.model)}</div>`:''}<div class="rl">🎲 ${esc(p.roll||'not yet rolled')}</div>
    <button class="cl" onclick="closeSheet()">close</button>`;
   ov.classList.add('on'); }
 function closeSheet(){ ov.classList.remove('on'); }
@@ -511,17 +556,19 @@ document.addEventListener('mouseup',()=>{ if(!dragging) return; dragging=false;
 function paintSel(){ const a=Math.min(dragA,dragB), b=Math.max(dragA,dragB);
   code.querySelectorAll('.ln').forEach(l=>{ const i=+l.dataset.i; l.classList.toggle('selr',i>=a&&i<=b); }); }
 function clearSel(){ code.querySelectorAll('.ln').forEach(l=>l.classList.remove('selr')); dragA=dragB=null; }
-function compose(a,b){ document.querySelectorAll('.cmp').forEach(c=>c.remove());
+function compose(a,b){
+  if(!myTurn()){ clearSel(); T('The party is acting. You can raise this on your turn.'); return; }
+  document.querySelectorAll('.cmp').forEach(c=>c.remove());
   dragA=a; dragB=b; paintSel();
   const F=S.files[cur]; let ln=F.lines[a].n;
   if(ln===''||ln==null){ for(let i=a;i>=0;i--){ if(F.lines[i].n!==''){ ln=F.lines[i].n; break; } } }
   const el=document.createElement('div'); el.className='cmp';
-  el.innerHTML=`<div class="hd">👾 raise an issue at <b>${shortOf(cur)}:${ln}</b>
+  el.innerHTML=`<div class="hd">👾 raise an issue at <b>${esc(shortOf(cur))}:${ln}</b>
     <span style="color:var(--gold);margin-left:auto">1 AP</span></div>
    <textarea id="cq" placeholder="Couldn't this cause…? Say what you think is wrong here."></textarea>
    <div class="cmhint">SnarkGirl rules on whether anything is actually there — a monster, nothing at all,
     or <i>something else you did not expect</i>. The party sees it and decides for themselves.</div>
-   <div class="ft"><button class="pri" onclick="postRaise(${a},${b},'${ln}')">Raise it · 1 AP</button>
+   <div class="ft"><button class="pri needturn" onclick="postRaise(${a},${b},'${ln}')">Raise it · 1 AP</button>
    <button onclick="killCmp()">Cancel</button></div>`;
   document.getElementById('T'+b).appendChild(el);
   const t=document.getElementById('cq'); t.focus();
@@ -537,7 +584,7 @@ async function postRaise(a,b,ln){ const v=document.getElementById('cq').value.tr
 /* ===================== chat ===================== */
 let mAct=-1;
 function mentionsIn(t){ const out=[]; const re=/@([a-z]+)/gi; let m;
-  while((m=re.exec(t))){ const k=WHO[m[1].toLowerCase()]; if(k&&!out.includes(k)) out.push(k); }
+  while((m=re.exec(t))){ const k=whoIs(m[1].toLowerCase()); if(k&&!out.includes(k)) out.push(k); }
   return out.length?out:['all']; }
 function refUI(){ const v=qi.value,pos=qi.selectionStart,before=v.slice(0,pos);
   const m=/#([A-Za-z0-9._-]*)$/.exec(before), box=document.getElementById('mbox');
@@ -545,8 +592,8 @@ function refUI(){ const v=qi.value,pos=qi.selectionStart,before=v.slice(0,pos);
   const q=m[1].toLowerCase(), opts=(S.rooms||[]).filter(r=>r.short.toLowerCase().includes(q)).slice(0,7);
   if(!opts.length){ box.classList.remove('on'); return true; }
   if(mAct<0||mAct>=opts.length) mAct=0;
-  box.innerHTML=opts.map((o,i)=>`<button class="mopt ${i===mAct?'on':''}" onmousedown="event.preventDefault();pickRef('${o.short}')">
-    <span>▣</span>${o.short}<span class="mo2">+${o.adds}${o.n?' · '+o.n+' up':''}</span></button>`).join('')
+  box.innerHTML=opts.map((o,i)=>`<button class="mopt ${i===mAct?'on':''}" onmousedown="event.preventDefault();pickRef(${jsq(o.short)})">
+    <span>▣</span>${esc(o.short)}<span class="mo2">+${o.adds}${o.n?' · '+o.n+' up':''}</span></button>`).join('')
     +'<div class="mhint">↵ or Tab to pick · then type the line number</div>';
   box.classList.add('on'); box.dataset.opts=opts.map(o=>o.short).join(','); box.dataset.mode='ref'; return true; }
 function mentionUI(){ if(refUI()) return;
@@ -605,21 +652,28 @@ async function send(){ const v=qi.value.trim(); if(!v) return;
 
 /* ===================== combat beats ===================== */
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const composing = () => document.querySelector('.cmp') || ov.classList.contains('on')
+                     || !!(document.activeElement||{}).value;
+function shake(){ const a=document.querySelector('.app'); a.classList.add('shake');
+  setTimeout(()=>a.classList.remove('shake'),400); }
+function replayLast(){ const e=(S.log||[]).filter(x=>x.beat==='kill').pop();
+  if(!e){ T('Nothing has been slain yet.'); return; } BEATS=BEATS.then(()=>playBeat(e)); }
 async function playBeat(e){
   const m=mon(e.monster); if(!m) return;
+  // a hit is a flinch, not a cutscene - and nothing interrupts someone typing
+  if(e.beat==='hit' || composing()){ beep(e.beat); if(e.beat!=='flee') shake();
+    T(e.beat==='hit' ? `${nameOf(e.who).n} hits ${m.name} for ${e.dmg}` : `${m.name}: ${stLabel(m)}`);
+    await sleep(500); return; }
   pane('mon'); sel=m.id; board(); go(m.file,m.id); await sleep(240);
   const kind=e.beat;
   fx.classList.add('on'); fx.innerHTML=`<div class="vig ${kind}"></div>`;
   beep(kind);
-  if(e.dmg){ document.querySelector('.app').classList.add('shake');
-    setTimeout(()=>document.querySelector('.app').classList.remove('shake'),400); }
+  if(kind==='kill') shake();
   await sleep(200);
-  const col = kind==='kill'?'#ff6b6b' : kind==='flee'?'#9b90b4' : '#e8b44a';
-  const word = kind==='kill'?'SLAIN' : kind==='flee'?'FLED' : 'HIT';
+  const col = kind==='kill'?'#ff6b6b' : '#9b90b4', word = kind==='kill'?'SLAIN' : 'FLED';
   const who=nameOf(e.who);
   const sub = kind==='kill' ? `${who.ic} ${who.n} lands the killing blow · ${Object.keys(signersOf(m.id)).length} signed`
-            : kind==='flee' ? 'It was never there. No kill, <b style="color:#7ddb8f">no loss</b> — the room is just empty now.'
-            : `${who.ic} ${who.n} draws blood`;
+            : 'It was never there. No kill, <b style="color:#7ddb8f">no loss</b> — the room is just empty now.';
   fx.innerHTML+=`<div class="beat"><div class="mname" style="color:${col}">${esc(m.name)}</div>
     <div class="sub2">${sub}</div><div class="stamp" style="color:${col}">${word}</div></div>`;
   const loot = e.loot && (S.items||{})[e.loot];
@@ -635,22 +689,28 @@ async function playBeat(e){
 /* ===================== render ===================== */
 function renderAll(){
   if(!S) return;
-  hp.textContent=`#${S.pr.number} ${S.pr.title} · @${S.pr.author} · +${S.pr.adds}/-${S.pr.dels}`;
+  const pl=S.place; document.body.dataset.place=pl?pl.id:'';
+  wherep.hidden=!pl; if(pl) wherep.textContent=pl.ic+' '+pl.n;
+  if(tavern()) return;
+  document.title=`#${S.pr.number} · The Delve`;
+  hp.textContent=`#${S.pr.number} ${S.pr.title} · ${S.pr.author} · +${S.pr.adds}/-${S.pr.dels}`;
   const wt=document.getElementById('wt'); if(wt&&S.pr.sha) wt.textContent='worktree @'+S.pr.sha;
-  rail(); rooms(); if(!cur&&S.rooms&&S.rooms.length) cur=S.rooms[0].f;
+  replayb.hidden=!(S.log||[]).some(e=>e.beat==='kill');
+  rail(); rooms();
   if(cur) go(cur); board(); renderBag(); dlgR(); renderDM();
   // new log lines and combat beats arriving from the table
   const L=S.log||[];
+  if(lastLog===null) lastLog=L.length;          // opening the page is not news
   if(L.length>lastLog){
     const fresh=L.slice(lastLog); lastLog=L.length;
     fresh.forEach(e=>{ if(e.who && e.who!=='hand') TYPING.delete(e.who); });
     if(fresh.some(e=>e.who!=='hand')) beep('banter');
-    const b=fresh.find(e=>e.beat); if(b) playBeat(b); }
+    fresh.filter(e=>e.beat).forEach(e=>{ BEATS=BEATS.then(()=>playBeat(e)).catch(()=>{}); }); }
   if(lastTurn==='party'&&S.turn==='hand') beep('turn');
   lastTurn=S.turn; }
 function rail(){ rail_el.innerHTML=(S.party||[]).map((p,i)=>{
   const n=(S.monsters||[]).filter(m=>m.by===p.id&&alive(m)).length;
-  return (i===3?'<div class="railsep"></div>':'')+
+  return (p.id==='hand'&&i?'<div class="railsep"></div>':'')+
    `<div class="por" data-id="${p.id}" style="background:${p.col}1a" onclick="sheet('${p.id}')" title="${p.n}">
     ${p.ic}${n?`<span class="cnt">${n}</span>`:''}
     <span class="apd" style="color:${p.col}">${'◆'.repeat(p.ap)}${'◇'.repeat(Math.max(0,p.apmax-p.ap))}</span>
@@ -662,21 +722,9 @@ let TT; function T(m){ to.textContent=m; to.classList.add('on');
 document.addEventListener('keydown',e=>{
   if(/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
   if(e.key==='Escape') closeSheet();
-  if(!myTurn()) return;
-  const n=+e.key; if(n>=1&&n<=DM.choices.length+1){ n===DM.choices.length+1?act('endturn',{}):choose(n-1); } });
-
-(function(){ let dy=0,h0=0,on=false;
-  const BH=k=>document.documentElement.style.setProperty('--bh',k+'px');
-  const sv=+(localStorage.getItem('delve_bh')||0); if(sv) BH(sv);
-  grab.addEventListener('mousedown',e=>{ on=true; dy=e.clientY;
-    h0=document.querySelector('.bot').getBoundingClientRect().height;
-    document.body.style.userSelect='none'; e.preventDefault(); });
-  document.addEventListener('mousemove',e=>{ if(!on) return;
-    BH(Math.max(300,Math.min(innerHeight-200,h0+(dy-e.clientY)))); });
-  document.addEventListener('mouseup',()=>{ if(!on) return; on=false; document.body.style.userSelect='';
-    localStorage.setItem('delve_bh',Math.round(document.querySelector('.bot').getBoundingClientRect().height)); });
-  grab.addEventListener('dblclick',()=>{ BH(360); localStorage.removeItem('delve_bh'); }); })();
+});
 
 document.addEventListener('pointerdown',()=>{ const c=ac(); if(c&&c.state==='suspended') c.resume(); },{once:true});
 setInterval(()=>{ if(TYPING.size && Date.now()-typingAt > 180000){ TYPING.clear(); dlgR(); } }, 5000);
+setInterval(presence, 5000);
 pullState().then(events);

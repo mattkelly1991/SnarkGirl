@@ -7,7 +7,7 @@
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--ink);font:13px/1.5 "Segoe UI",system-ui,sans-serif;overflow:hidden}
 .app{display:grid;grid-template-columns:62px minmax(0,1fr) 312px;
-grid-template-rows:42px minmax(0,1fr) var(--bh,360px);height:100vh}
+grid-template-rows:42px minmax(0,1fr) auto;height:100vh}
 .app>*{min-width:0;min-height:0}
 ::-webkit-scrollbar{width:9px;height:9px}
 ::-webkit-scrollbar-thumb{background:#2b2440;border-radius:5px}
@@ -239,12 +239,8 @@ padding:8px 10px;font:inherit;font-size:11px;cursor:pointer;display:flex;gap:6px
 
 .bot{grid-area:3/1/4/4;display:flex;flex-direction:column;min-height:0;overflow:hidden;
 background:linear-gradient(180deg,#141020,#0d0a15);border-top:1px solid var(--line)}
-.grab{height:8px;flex:none;cursor:ns-resize;background:#1d1830;border-bottom:1px solid var(--line);
-display:grid;place-items:center}
-.grab::after{content:'';width:48px;height:3px;border-radius:2px;background:#4a3f66}
-.grab:hover::after{background:var(--gold)}
-.convo{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;padding:12px 16px 10px;gap:10px}
-#dmhead{flex:1;min-height:0;display:flex;flex-direction:column}
+.convo{display:flex;flex-direction:column;gap:8px;padding:11px 16px;max-height:34vh;overflow-y:auto}
+#dmhead{display:flex;gap:12px;align-items:center}
 .dmc{flex:1;min-height:0;display:flex;flex-direction:column}
 .dmc .h{display:flex;align-items:center;gap:9px;margin-bottom:8px}
 .dmc .h .av{width:27px;height:27px;border-radius:7px;display:grid;place-items:center;
@@ -255,30 +251,6 @@ font-size:14px;background:#3d2238;border:1px solid var(--rose)}
 .dmc .nar em{color:var(--gold);font-style:normal;font-weight:600}
 .dmc .nar code{font-family:ui-monospace,monospace;font-size:11.5px;background:#0e0a16;
 padding:1px 5px;border-radius:4px;color:#d7c7f0}
-.dmc .fx{margin-top:9px;font-size:10px;color:var(--dim2);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.dmc .fx b{background:#0e0a16;border:1px solid var(--line);border-radius:6px;padding:1px 7px;
-color:var(--cy);font-family:ui-monospace,monospace;font-weight:500}
-.opts{flex:none;display:flex;flex-direction:row;gap:7px;overflow:hidden;padding-bottom:2px}
-.opt{display:flex;flex-direction:column;gap:9px;text-align:left;cursor:pointer;
-flex:1 1 0;min-width:0;min-height:88px;
-background:#17121f;border:1px solid var(--line);border-top:3px solid #3a3154;border-radius:10px;
-padding:11px 13px;color:var(--ink);font:inherit;transition:.14s}
-.opt:hover{border-top-color:var(--gold);background:#241d31;transform:translateY(-3px);
-box-shadow:0 8px 20px -9px var(--gold)}
-.opt .top{display:flex;align-items:center;gap:6px;min-width:0}
-.opt .num{width:21px;height:21px;flex:none;border-radius:6px;background:#2b2440;color:var(--dim);
-font-size:10.5px;font-weight:700;display:grid;place-items:center}
-.opt:hover .num{background:var(--gold);color:#241a06}
-.opt .ic{font-size:18px}
-.opt .k{font-size:8px;background:#3a2d15;color:var(--gold);border-radius:5px;padding:1px 5px;margin-left:auto}
-.opt .t{font-weight:600;font-size:12.5px;line-height:1.35;overflow:hidden;
-display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;word-break:break-word}
-@media(max-width:1500px){.opt{padding:9px 10px}.opt .t{font-size:11.5px}.opt .ic{font-size:16px}}
-@media(max-width:1200px){.opt .t{font-size:11px}.opt .k{display:none}}
-.opt.roam{border-style:dashed}
-.opt.sent{opacity:.5;border-top-color:var(--gr)}
-.opt.sent .num{background:var(--gr);color:#0b2213}
-.opts.off{display:none}
 .waiting{flex:none;display:flex;gap:12px;align-items:center;background:#141022;
 border:1px solid var(--line);border-left:3px solid var(--cy);border-radius:10px;padding:13px 15px}
 .spin{position:relative;flex:none;width:42px;height:42px;display:grid;place-items:center}
@@ -329,9 +301,6 @@ border:1px solid var(--line);border-radius:10px;padding:11px 14px}
 .selfrow input:focus{outline:none}
 .selfrow .go{background:var(--gold);color:#241a06;border:0;border-radius:8px;padding:9px 22px;
 font-weight:700;cursor:pointer;font-size:12.5px;white-space:nowrap}
-.hintrow{flex:none;display:flex;gap:9px;font-size:9.5px;color:var(--dim2)}
-.hintrow b{color:var(--dim)}
-#live{flex:none}
 
 .netbar{flex:none;font-size:11px;border-radius:8px;padding:0;line-height:1.5;
 max-height:0;overflow:hidden;transition:.25s;border:1px solid transparent}
@@ -465,9 +434,6 @@ letter-spacing:.5px;background:#120f1c;border-radius:5px;padding:0 3px;border:1p
 .cbl{margin-top:8px;border-left:2px solid var(--line);padding-left:9px;font-size:10.5px;
 color:var(--dim);line-height:1.6}
 .cbl div{margin-bottom:3px}
-.opt .apc{font-size:9px;color:var(--gold);letter-spacing:1px;margin-left:auto;flex:none}
-.opt.broke{opacity:.4}
-.opt.end{border-style:dashed;flex:0 1 118px;min-width:92px}
 .item{display:flex;gap:10px;align-items:flex-start;background:var(--p2);border:1px solid var(--line);
 border-radius:9px;padding:9px 10px;margin-bottom:6px}
 .item.eq{border-color:#4a3a1e;background:#1d1811}
@@ -528,15 +494,76 @@ border-radius:7px;padding:7px;font:inherit;font-size:10.5px;cursor:pointer;margi
 .toast{position:fixed;left:50%;top:54px;transform:translateX(-50%) translateY(-90px);
 background:var(--p3);border:1px solid var(--gold);padding:10px 20px;border-radius:9px;
 font-size:12.5px;transition:.3s;z-index:400}
+.toast:not(.on){visibility:hidden}
 .toast.on{transform:translateX(-50%)}
-</style></head><body class="wrap">
+
+/* ---- actions live where they are used ---- */
+#dmhead .av{font-size:19px;flex:none}
+#dmhead .nar{font-size:13px;line-height:1.6;flex:1}
+#dmhead .nar em{color:var(--gold);font-style:normal;font-weight:600}
+.turnpill,.hdr .apbar,.hdr .pill{white-space:nowrap;flex:none}
+.tally{color:var(--dim2);font-size:11px;margin-left:6px}
+.endb{background:var(--gold);color:#241a06;border:0;border-radius:8px;padding:5px 13px;font:inherit;
+font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.btns{flex-wrap:wrap;align-items:center}
+.btns i,.tg i,.use i{font-style:normal;opacity:.65;font-size:.88em;margin-left:3px}
+.fnote .btns .go,.fc .btns .go{border-color:var(--gold);color:var(--gold)}
+.fc .btns{display:flex;gap:5px;margin-top:8px}
+.fc .btns button,.item .use{background:var(--p3);border:1px solid var(--line);color:var(--dim);border-radius:6px;
+padding:4px 8px;font:inherit;font-size:10px;cursor:pointer}
+.fc .btns button:hover,.item .use:hover{border-color:var(--gold);color:var(--gold)}
+.item .use{align-self:center;border-color:#2f5a3c;color:#7ddb8f;flex:none}
+.onrec{font-size:10px;color:#7ddb8f}
+.takes{margin-top:9px;display:flex;flex-direction:column;gap:5px}
+.tk{font-size:11.5px;line-height:1.55;color:#c6bcda;background:#120f1c;border-radius:7px;padding:6px 10px}
+/* ---- not your turn: nothing on screen pretends otherwise ---- */
+button:disabled{opacity:.38;cursor:not-allowed!important;filter:saturate(.25)}
+.theirs .endb:disabled{background:#17323a;color:var(--cy);opacity:.85;filter:none}
+.theirs .plus{display:none!important}
+.theirs .apbar{opacity:.45}
+.theirs .bot{border-top-color:var(--cy)}
+.theirs #dmhead{display:block}
+.ph{font-size:11.5px;color:var(--dim);margin-bottom:8px}.ph b{color:var(--cy);margin-right:6px}
+.lanes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:9px}
+.lane{display:flex;gap:10px;align-items:center;background:#141022;border:1px solid var(--line);border-left:3px solid #3d3458;
+border-radius:9px;padding:8px 12px;font-size:11px;color:var(--dim)}
+.lane div{min-width:0}.lane b{display:block;color:var(--c);font-size:11.5px}
+.lane .li2{font-size:18px}
+.lane.run{border-left-color:var(--c)}.lane.run .li2{animation:lanep 1.2s ease-in-out infinite alternate}
+.lane.done{opacity:.7;border-left-color:var(--gr)}
+@keyframes lanep{to{transform:translateY(-3px) scale(1.08)}}
+@media(prefers-reduced-motion:reduce){.lane.run .li2{animation:none}}
+.hdr a.t{color:inherit;text-decoration:none}
+#finb{white-space:nowrap;flex:none}
+/* ---- the ending ---- */
+#sheet:has(.fin){width:min(1180px,94vw);max-width:none}
+.fcols{display:grid;grid-template-columns:minmax(260px,5fr) 8fr;gap:18px;margin-top:14px}
+.fpick,.fprev{min-width:0;max-height:56vh;overflow-y:auto}
+.fr{display:flex;gap:9px;align-items:flex-start;padding:5px 0;font-size:12px;line-height:1.45;cursor:pointer}
+.fr b{font-size:9px;letter-spacing:.5px}
+.fprev pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0d0a15;border:1px solid var(--line);border-radius:8px;
+padding:10px 12px;font:11px/1.55 ui-monospace,Consolas,monospace;color:#c6bcda;margin:4px 0 10px}
+.ftabs{display:flex;gap:6px;margin-bottom:6px}
+.fact{display:flex;gap:9px;align-items:center;margin-top:14px;flex-wrap:wrap}
+#sheet .fact .cl{margin:0;width:auto;flex:none;padding:8px 14px}
+#sheet .fact .go{background:var(--gold);color:#241a06;border:0;font-weight:700}
+.fact select{background:var(--p3);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:7px;font:inherit;font-size:11.5px}
+.glow{border-color:var(--gold)!important;color:var(--gold)!important;box-shadow:0 0 12px -2px var(--gold)}
+.over #dmhead{display:flex!important}
+.over #dmhead a{color:var(--cy)}
+</style><link rel="stylesheet" href="tavern.css"><link rel="icon" href="data:,"></head><body class="wrap">
+<div id="tavern"></div>
 <div class="app">
   <div class="hdr">
-    <span class="t">🕯️ The De<b>l</b>ve</span>
+    <a class="t" href="/" title="all your delves">🕯️ The De<b>l</b>ve</a>
+    <span class="wherep" id="wherep" hidden></span>
     <span class="s" id="hp"></span>
     <span style="flex:1"></span>
     <button class="sfxb" id="sfxb" onclick="toggleSfx()" title="sound">🔊</button>
     <span class="turnpill you" id="turnp">your turn</span>
+    <span class="apbar" id="apbar"></span>
+    <button class="endb" id="endb" onclick="act('endturn',{})">⏭️ End turn</button>
+    <button class="tg" id="finb" onclick="openFinish()">🏁 Finish</button>
     <span class="pill" id="conn">connecting…</span>
     <span class="pill wt" id="wt">worktree</span>
   </div>
@@ -546,6 +573,7 @@ font-size:12.5px;transition:.3s;z-index:400}
   <div class="view">
     <div class="tabs" id="tabs"></div>
     <div class="vbar"><b id="vp"></b><span id="vs"></span><span style="flex:1"></span>
+      <button class="tg" id="runb" onclick="openRun()">⚗️ run something <i>1 AP</i></button>
       <button class="tg on" onclick="document.body.classList.toggle('wrap');this.classList.toggle('on')">⤶ wrap</button>
       <button class="tg" onclick="jumpPin(-1)">◆ prev</button>
       <button class="tg" onclick="jumpPin(1)">◆ next</button>
@@ -561,7 +589,7 @@ font-size:12.5px;transition:.3s;z-index:400}
     </div>
     <div class="panes">
       <div class="pane on" id="p-mon">
-        <button class="replay" onclick="replayLast()">▶ replay the last kill</button>
+        <button class="replay" id="replayb" onclick="replayLast()">▶ replay the last kill</button>
         <div id="board"></div></div>
       <div class="pane chatpane" id="p-banter">
         <div id="dlg"></div>
@@ -570,7 +598,7 @@ font-size:12.5px;transition:.3s;z-index:400}
         <div class="chatbox">
           <span class="pfx2">✋</span>
           <input id="qi" placeholder="say something…  @someone  #file:line"
-            oninput="mentionUI()" onkeyup="mentionUI()"
+            oninput="mentionUI()" onkeyup="if(event.key!=='Escape')mentionUI()"
             onkeydown="if(mentionKey(event)){event.preventDefault();return} if(event.key==='Enter')send()">
           <button class="go2b" onclick="send()" id="sendb">Say</button>
         </div></div>
@@ -579,30 +607,20 @@ font-size:12.5px;transition:.3s;z-index:400}
         <div style="margin-top:12px;font-size:10.5px;color:var(--dim2);line-height:1.65">
           Loot persists for the whole review. A monster that <b style="color:#9b90b4">flees</b>
           drops nothing — and costs you nothing.<br><br>
-          This is a display case. To spend something, take the
-          <b style="color:var(--gold)">🎒 Use an item</b> action on your turn — it is
-          <b style="color:#7ddb8f">free</b>.</div>
+          Using an item is <b style="color:#7ddb8f">free</b> on your turn.</div>
       </div>
     </div>
   </div>
 
-  <div class="bot">
-    <div class="grab" id="grab" title="drag to resize · double-click to reset"></div>
-    <div class="convo">
-      <div id="dmhead"></div>
-      <div id="net" class="netbar"></div>
-      <div id="live"></div>
-      <div class="opts" id="hotwrap"></div>
-      <div id="waitwrap"></div>
-
-      <div class="hintrow"><span id="qn"></span><span style="flex:1"></span>
-        <span>press <b>1</b>–<b>5</b> to pick · hover a code line → <b style="color:#2f81f7">+</b> to raise · talk to her in <b>💬 Banter</b></span></div>
-    </div>
-  </div>
+  <div class="bot"><div class="convo">
+    <div id="net" class="netbar"></div>
+    <div id="dmhead"></div>
+  </div></div>
 </div>
 <div class="ov" id="ov" onclick="if(event.target.id==='ov')closeSheet()"><div id="sheet"></div></div>
 <div id="fx"></div>
 <div id="tip"></div><div class="toast" id="to"></div>
 
+<script src="tavern.js"></script>
 <script src="board.js"></script>
 </body></html>

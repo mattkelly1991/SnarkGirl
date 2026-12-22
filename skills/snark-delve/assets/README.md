@@ -1,44 +1,35 @@
 # The Delve — assets
 
 ```
-board.json      the ONE source of truth
-     |
- board.py       the rules: AP, turns, engage, rulings, damage, flee, slay
-    /    \
-table.py  dm.py       the server and SnarkGirl, going through the same rules
-    |
-board.js        renders. owns nothing but sound + drawer height.
-board.html      the shell
-cave.py         builds board.json from mechanical facts only
+delve.py        sessions: new, list, resume, finish, remove, stop
+board.py        the rules: AP, turns, engage, rulings, damage, flee, slay
+cave.py         builds a starting board from mechanical facts only
+party.py        the seven classes, who suits a PR, and how big a place it is
+table.py        one server for every delve; its docstring lists the endpoints
+dm.py           SnarkGirl's moves, through the same rules
+ending.py       the board as a markdown file, and as a GitHub review
+lobby.html      every delve, open or remove
+board.html/js   one delve. renders; owns nothing but the sound toggle
+tavern.js/css   the opening: notice, level, party
+test_delve.py   python -m unittest test_delve
 ```
 
-## Endpoints
+Nothing is copied per session. Each delve is a folder in `~/.snarkgirl/delves`:
 
-| | |
-|---|---|
-| `GET /` | the board |
-| `GET /state` | the whole board |
-| `GET /events?since=N` | **long poll** — blocks until `version > N` |
-| `POST /act` | one Hand action, through `board.py`'s rules. Returns `{ok, board}` or `{refused, board}` |
-| `GET /inbox?since=N` | **long poll for SnarkGirl** — blocks until the Hand acts |
+```
+<owner>-<repo>-<pr>/board.json     the ONE source of truth
+<owner>-<repo>-<pr>/terrain.txt    the briefing the DM started from
+<owner>-<repo>-<pr>/.wake-cursor   the last action SnarkGirl has seen
+reviews/<delve>-<sha>.md           saved reviews; these outlive the delve
+```
+
+plus a detached worktree at `<clone>-delve-<pr>` and `refs/snarkdelve/pr<pr>`.
+`DELVE_HOME` moves the folder and `DELVE_PORT` moves the table off 8744.
 
 A refusal is an answer, not an error: the server replies `200` with a sentence
-the player can read, and the board unchanged.
-
-## Running a delve
-
-```bash
-git -C <repo> fetch origin pull/<N>/head:refs/snarkdelve/pr<N>
-git -C <repo> worktree add --detach <repo>-pr<N> refs/snarkdelve/pr<N>
-
-mkdir <session>
-cp board.py table.py dm.py board.html board.js <session>/
-python cave.py <N> --repo owner/name --worktree <repo>-pr<N> --out <session>
-cd <session> && python table.py
-```
-
-Then SnarkGirl blocks on `python dm.py wake` and plays each turn as it arrives.
-No watcher, no file tailing, no polling loop.
+the player can read, and the board unchanged. Requests from any other origin get
+`403`. Every write goes through `board.transaction()`, which holds an OS file
+lock, because the server and `dm.py` are separate processes.
 
 ## SnarkGirl's commands
 
@@ -46,21 +37,21 @@ No watcher, no file tailing, no polling loop.
 python dm.py wake                                   # block until the Hand acts
 python dm.py show                                   # the board, as text
 python dm.py add-monster monsters.json              # one object or a list
-python dm.py hit 4 2 --by delver --defence "..."    # the monster answers
+python dm.py roll delver CODE Foo.cs                # perception check, from the head SHA
+python dm.py hit 4 1 --by hand --defence "..."      # the monster answers the Hand
+python dm.py hit 4 2 --by delver --say "..."        # a teammate lands evidence
 python dm.py flee 4 --by delver --why "..."         # proven not an issue
 python dm.py sign 4 --by sg                         # go on record
-python dm.py slay 4 --by delver --loot loot.json    # refused without the Hand's signature
-python dm.py say delver "..." --one "..."           # a party turn
+python dm.py slay 4 --by delver --loot loot.json    # refused until finder, Hand and sg signed
+python dm.py say delver "..." --one "..." --ap 2    # a party turn
 python dm.py progress "reading the worktree" --who delver
-python dm.py hand-back                              # give the turn back
+python dm.py quest quest.json                       # the notice, and the models on offer
+python dm.py who                                    # the party, as launch notes
+python dm.py cast oracle=<model>                    # recast someone
+python dm.py huddle                                 # scatter over, they hear each other
+python dm.py take 4 ranger refute "..."             # back | refute | build
+python dm.py hand-back                              # refused while a finding is unanswered
 ```
 
 `slay` going through the same rules is the point: SnarkGirl cannot kill a
 monster the Hand has not signed for, any more than the browser can.
-
-## Teardown
-
-```bash
-git -C <repo> worktree remove <repo>-pr<N>
-git -C <repo> update-ref -d refs/snarkdelve/pr<N>
-```

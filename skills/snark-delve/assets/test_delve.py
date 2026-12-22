@@ -1,0 +1,608 @@
+"""The Delve — tests for the rules, the storage, sessions, the server and the ending.
+
+    python -m unittest test_delve        # from this directory, no dependencies
+"""
+import json, os, shutil, subprocess, sys, tempfile, time, unittest
+from unittest import mock
+import urllib.error, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import board as B
+import cave
+import delve
+import ending
+import party as P
+
+F = 'src/Foo.cs'
+
+
+def table(**mon):
+    st = B.blank({'number': 1, 'title': 'fix: ping @someone', 'sha': 'abc123456', 'head': 'abc123456' + 'f' * 31,
+                  'author': 'x', 'repo': 'me/app'})
+    st['party'] = json.loads(json.dumps(P.assemble([(i, None) for i in ('oracle', 'ranger', 'delver')])))
+    st['files'] = {F: {'path': F, 'lines': [{'t': 'ctx', 'n': 10, 'c': 'using X;'},
+                                            {'t': 'add', 'n': 11, 'c': 'var x = 1;'}]},
+                   'src/Dark.cs': {'path': 'src/Dark.cs', 'lines': []}}
+    st['rooms'] = [{'f': f, 'short': f.split('/')[-1], 'adds': 1, 'dels': 0, 'n': 0, 'commits': 0}
+                   for f in st['files']]
+    B.add_monster(st, monster(**mon))
+    return st
+
+
+def monster(**kw):
+    m = dict(name='The Wyrm', ttl='it breaks', why='because', ev='var x = 1;', file=F,
+             by='oracle', sev='high', hp=2, no=11)
+    m.update(kw)
+    return m
+
+
+def do(st, kind, **kw):
+    return B.apply(st, dict(kind=kind, **kw))
+
+
+class Rules(unittest.TestCase):
+    def refused(self, needle, fn, *a, **kw):
+        with self.assertRaises(B.Refused) as e:
+            fn(*a, **kw)
+        self.assertIn(needle, str(e.exception))
+
+    def cornered(self):
+        st = table()
+        do(st, 'engage', monster=1)
+        B.damage(st, 1, 2, 'delver', 'boom', 'ow')
+        st['turn'] = 'hand'
+        return st
+
+    def test_engage_costs_two_and_ends_the_turn(self):
+        st = table()
+        do(st, 'engage', monster=1)
+        self.assertEqual((st['turn'], st['round'], B.hand(st)['ap']), ('party', 2, 4))
+
+    def test_engage_refusals(self):
+        st = table()
+        B.hand(st)['ap'] = 1
+        self.refused('costs 2 AP', do, st, 'engage', monster=1)
+        B.hand(st)['ap'] = 5
+        B.add_monster(st, monster(name='Two'))
+        do(st, 'engage', monster=1)
+        self.refused('not your turn', do, st, 'engage', monster=2)
+        st['turn'] = 'hand'
+        self.refused('already fighting', do, st, 'engage', monster=2)
+
+    def test_a_refusal_changes_nothing(self):
+        st = table()
+        before = json.dumps(st)
+        self.refused('not in that fight', do, st, 'strike', monster=1, claim='x')
+        self.refused('knows how to', do, st, 'cheat')
+        self.assertEqual(before, json.dumps(st))
+
+    def test_everything_the_hand_says_reaches_the_log(self):
+        st = table()
+        for kind, kw in (('say', {'text': 'hi'}), ('raise', {'claim': 'odd', 'file': F, 'line': 11}),
+                         ('run', {'cmd': 'make'})):
+            n = len(st['log'])
+            do(st, kind, **kw)
+            self.assertEqual(len(st['log']), n + 1, kind)
+        self.assertEqual([a['id'] for a in st['actions']], [1, 2, 3])
+
+    def test_steer_works_out_of_turn(self):
+        st = table()
+        st['turn'] = 'party'
+        do(st, 'steer', text='look left')
+        self.assertEqual(st['log'][-1]['text'], 'look left')
+
+    def test_banished_stays_gone(self):
+        st = table()
+        do(st, 'engage', monster=1)
+        st['turn'] = 'hand'
+        do(st, 'banish', monster=1, note='meh')
+        self.refused('stays gone', do, st, 'engage', monster=1)
+        self.refused('off the board', B.damage, st, 1, 1, 'delver')
+
+    def test_a_kill_needs_zero_hp_and_every_signature(self):
+        st = table()
+        self.refused('not cornered', B.slay, st, 1, 'sg')
+        self.refused('not cornered', B.sign, st, 1, 'sg')
+        st = self.cornered()
+        self.refused('Only the Hand', B.sign, st, 1, 'hand')
+        B.sign(st, 1, 'sg')
+        self.refused('oracle, hand', B.slay, st, 1, 'sg')
+        do(st, 'call', monster=1)
+        self.refused('oracle', B.slay, st, 1, 'sg')
+        B.sign(st, 1, 'oracle')
+        B.slay(st, 1, 'sg', loot={'id': 'p', 'n': 'Tonic', 'kind': 'potion', 'ap': 2})
+        self.assertEqual(st['monsters'][0]['st'], 'slain')
+        self.assertIn('p', st['items'])
+
+    def test_a_cornered_monster_cannot_be_argued_with(self):
+        self.refused('nothing left to say', do, self.cornered(), 'strike', monster=1, claim='x')
+
+    def test_the_hands_argument_must_be_answered(self):
+        st = table()
+        do(st, 'engage', monster=1)
+        st['turn'] = 'hand'
+        do(st, 'strike', monster=1, claim='could this overflow?')
+        self.refused('owes the Hand', B.hand_back, st)
+        B.damage(st, 1, 1, 'delver', 'mine', 'no')
+        self.assertIsNone(st['bouts']['1'][0]['defence'], 'a teammate must not take the reply')
+        B.damage(st, 1, 0, 'hand', defence='it is clamped')
+        self.assertEqual(st['bouts']['1'][0]['defence'], 'it is clamped')
+        B.hand_back(st)
+
+    def test_hand_only_monsters_ignore_reading(self):
+        st = table(hand=1)
+        self.refused('live run', B.damage, st, 1, 1, 'delver')
+        B.damage(st, 1, 1, 'hand', 'the build failed')
+
+    def test_half_filled_monsters_are_refused(self):
+        st = table()
+        self.refused('missing: ttl, ev, file, by', B.add_monster, st,
+                     {'name': 'X', 'why': 'y', 'sev': 'MED', 'room': F, 'found_by': 'oracle'})
+        self.assertEqual(B.add_monster(st, monster(sev='CRITICAL', file='Foo.cs'))['sev'], 'high')
+
+    def test_monsters_pin_by_line_number(self):
+        self.assertEqual(table()['monsters'][0]['line'], 1)
+
+    def test_accessories_are_not_spent(self):
+        st = table()
+        st['items'] = {'c': {'n': 'Compass', 'kind': 'accessory'}, 'p': {'n': 'Tonic', 'kind': 'potion', 'ap': 2}}
+        self.refused('worn, not spent', do, st, 'item', item='c')
+        B.hand(st)['ap'] = 1
+        do(st, 'item', item='p')
+        self.assertEqual((B.hand(st)['ap'], list(st['items'])), (3, ['c']))
+
+    def test_party_ap_is_spent_and_regained(self):
+        st = table()
+        B.spend(st, 'oracle', 4)
+        self.refused('has 0 AP', B.spend, st, 'oracle', 1)
+        do(st, 'endturn')
+        self.assertEqual(B.member(st, 'oracle')['ap'], 1)
+
+    def test_dice_are_repeatable_and_can_fail(self):
+        st = table()
+        self.assertEqual(B.roll(st, 'oracle', 'HIST', 'Foo.cs'), B.roll(st, 'oracle', 'hist', F))
+        seen = set()
+        for r in range(1, 200):
+            st['round'] = r
+            seen.add(B.roll(st, 'oracle', 'HIST', F)['result'])
+        self.assertEqual(seen, {'nat1', 'cramped', 'pass', 'nat20'})
+        self.refused('does not roll', B.roll, st, 'hand', 'HANDS', F)
+
+
+class Huddle(unittest.TestCase):
+    refused = Rules.refused
+
+    def scatter(self):
+        st = table()
+        do(st, 'endturn')
+        B.add_monster(st, monster(name='Fresh', by='ranger'))
+        return st
+
+    def test_a_scatter_finding_must_be_heard_before_the_turn_goes_back(self):
+        st = self.scatter()
+        self.refused('Call the huddle', B.take, st, 2, 'oracle', 'back', 'yes')
+        self.refused('weighed in on Fresh', B.hand_back, st)
+        B.huddle(st)
+        self.refused('weighed in on Fresh', B.hand_back, st)
+        self.refused('Somebody else', B.take, st, 2, 'ranger', 'back', 'I am right')
+        self.refused('Say why', B.take, st, 2, 'oracle', 'refute', ' ')
+        B.take(st, 2, 'oracle', 'refute', 'dev already fixed it')
+        B.hand_back(st)
+        self.assertEqual((st['turn'], st['phase']), ('hand', None))
+
+    def test_older_and_refuted_findings_do_not_block(self):
+        st = self.scatter()
+        B.huddle(st)
+        B.flee(st, 2, 'oracle', 'proven fine')
+        B.add_monster(st, monster(name='Born of the huddle', by='delver'))
+        B.hand_back(st)
+
+    def test_progress_keeps_one_lane_each(self):
+        st = self.scatter()
+        B.progress(st, 'reading', 'oracle')
+        B.progress(st, 'walking', 'ranger')
+        self.assertEqual([s['st'] for s in st['progress']], ['run', 'run'])
+        B.progress(st, 'back', 'oracle', 'done')
+        self.assertEqual([s['st'] for s in st['progress']], ['done', 'run', 'done'])
+
+    def test_cast(self):
+        st = table()
+        B.cast(st, 'oracle', 'some-model')
+        self.assertIn('The Oracle (some-model)', ending.report(st))
+        self.refused('not a teammate', B.cast, st, 'hand', 'x')
+
+
+QUEST = {'name': 'The Q', 'what': 'a', 'why': 'b', 'pools': {'solid': [{'model': 'm1', 'label': 'M1'}, {'model': 'm2', 'label': 'M2'}]}}
+
+
+class Tavern(unittest.TestCase):
+    refused = Rules.refused
+
+    def tavern(self):
+        st = table()
+        st.update(stage='tavern', party=[dict(P.HAND)], place=P.place(st['rooms']),
+                  tavern={'classes': P.CLASSES, 'suggest': P.suggest(st['rooms'], st['files'], {}), 'pools': {}})
+        return st
+
+    def test_from_the_notice_to_the_door(self):
+        st = self.tavern()
+        self.refused('still in the tavern', do, st, 'raise', file=F, claim='x')
+        go = lambda *ids, model='m1': do(st, 'depart', level='solid', party=[{'id': i, 'model': model} for i in ids])
+        self.refused('behind the bar', go, 'warden')
+        self.refused('missing: why', B.quest, st, {'name': 'x', 'what': 'y'})
+        self.refused('pools', B.quest, st, dict(QUEST, pools={'epic': [1]}))
+        self.refused('drink here', B.quest, st, dict(QUEST, suggest=[{'id': 'wizard'}]))
+        B.quest(st, dict(QUEST, suggest=[{'id': 'bard', 'why': 'words'}]))
+        self.assertEqual((st['tavern']['suggest'][0]['id'], len(st['tavern']['suggest'])), ('bard', 7))
+        do(st, 'say', text='what is it?')
+        self.refused('1 to 4', go)
+        self.refused('different people', go, 'warden', 'warden')
+        self.refused('different people', go, 'hand')
+        self.refused('behind the bar', go, 'warden', model='gpt-9')
+        go('warden', 'bard')
+        self.assertEqual([p['id'] for p in st['party']], ['warden', 'bard', 'hand'])
+        self.assertEqual((st['stage'], st['party'][0]['model']), ('delve', 'm1'))
+        self.refused('already set out', go, 'delver')
+        do(st, 'raise', file=F, claim='x')
+
+    def test_a_party_of_one_has_nobody_to_huddle_with(self):
+        st = self.tavern()
+        B.quest(st, dict(QUEST))
+        do(st, 'depart', party=[{'id': 'delver', 'model': 'm1'}])
+        do(st, 'endturn')
+        B.add_monster(st, monster(by='delver'))
+        B.hand_back(st)
+
+    def test_every_class_is_best_at_its_own_thing(self):
+        tops = [max(c['stats'], key=lambda s: s[1])[0] for c in P.CLASSES]
+        self.assertEqual(sorted(tops), sorted(P.STATS))
+        for c in P.CLASSES:
+            self.assertEqual([s[0] for s in c['stats']], P.STATS)
+
+    def rooms(self, *specs):
+        rooms = [{'f': f, 'short': f.split('/')[-1], 'adds': n, 'dels': 0} for f, n, _ in specs]
+        return rooms, {f: {'lines': [{'t': 'add', 'n': 1, 'c': c}]} for f, _, c in specs}
+
+    def test_the_place_ignores_lockfiles(self):
+        where = lambda *s: P.place(self.rooms(*s)[0])['id']
+        self.assertEqual(where(('a.py', 5, ''), ('package-lock.json', 9000, '')), 'cellar')
+        self.assertEqual(where(('a.py', 300, '')), 'cave')
+        self.assertEqual(where(*[('%d.py' % i, 1, '') for i in range(30)]), 'dungeon')
+        self.assertEqual(where(('a.py', 9000, '')), 'lair')
+
+    def test_suggestions_follow_the_ground(self):
+        first = lambda n, *s: [x['id'] for x in P.suggest(*self.rooms(*s), {})[:n]]
+        self.assertEqual(first(1, ('src/AuthController.cs', 40, 'CheckPermission(token)')), ['warden'])
+        self.assertEqual(first(1, ('db/migrations/004.sql', 40, 'ALTER TABLE x')), ['alchemist'])
+        self.assertEqual(first(1, ('docs/guide.md', 40, 'words'), ('a.css', 9, 'x')), ['bard'])
+        self.assertIn('trickster', first(2, ('src/math.py', 40, 'return a + b')))
+
+
+class Report(unittest.TestCase):
+    def test_every_state_and_room_is_accounted_for(self):
+        st = table()
+        for n, kw in enumerate(('open', 'fled', 'gone')):
+            B.add_monster(st, monster(name=kw, ttl='%s @team' % kw, ev='a ``` b'))
+        st['monsters'][0].update(st='slain', hp=0)
+        st['sign']['1'] = {'hand': 1, 'sg': 1}
+        B.flee(st, 3, 'delver', 'guarded upstream')
+        st['verdicts']['4'] = {'v': 'banished', 'note': 'cosmetic'}
+        md = ending.report(st)
+        for want in ('Confirmed (1)', 'Open questions (0)', 'Unresolved (1)', 'guarded upstream',
+                     'cosmetic', 'Signed by The Hand, SnarkGirl', '1 of 2 files', '`src/Dark.cs`', '````'):
+            self.assertIn(want, md)
+        self.assertNotIn('@', md)
+
+
+class Diff(unittest.TestCase):
+    def test_deleted_files_and_tricky_lines(self):
+        files, order = cave.parse_diff('\n'.join([
+            'diff --git a/a.sql b/a.sql', '--- a/a.sql', '+++ b/a.sql', '@@ -1,2 +1,2 @@',
+            '--- a comment', '+++ b/not-a-file', ' same',
+            'diff --git a/gone.cs b/gone.cs', 'deleted file mode 100644', '--- a/gone.cs',
+            '+++ /dev/null', '@@ -1 +0,0 @@', '-bye', '\\ No newline at end of file',
+            'diff --git a/pic.png b/pic.png', 'Binary files a/pic.png and b/pic.png differ', '']))
+        self.assertEqual(order, ['a.sql', 'gone.cs', 'pic.png'])
+        self.assertEqual([(L['t'], L['n']) for L in files['a.sql']['lines']],
+                         [('hunk', ''), ('del', ''), ('add', 1), ('ctx', 2)])
+        self.assertEqual([L['t'] for L in files['gone.cs']['lines']], ['hunk', 'hunk', 'del'])
+
+
+class Review(unittest.TestCase):
+    def table(self):
+        st = table()
+        for name, kw in (('Loose', {'no': 99}), ('Asking', {}), ('Lead', {}), ('Gone', {})):
+            B.add_monster(st, monster(name=name, ttl=name, **kw))
+        for i in (0, 1):
+            st['monsters'][i].update(st='slain', hp=0)
+        st['monsters'][2]['hp'] = 0
+        st['verdicts']['5'] = {'v': 'banished', 'note': 'x'}
+        return st
+
+    def test_changed_lines_go_inline_and_the_rest_in_the_body(self):
+        r = ending.review(self.table(), note='Nice work @bob')
+        self.assertEqual([(c['path'], c['line'], c['side']) for c in r['comments']],
+                         [(F, 11, 'RIGHT'), (F, 11, 'RIGHT')])
+        self.assertIn('CRITICAL: Loose', r['body'])
+        self.assertIn('2 confirmed issues and 1 open question.', r['body'])
+        self.assertTrue(r['comments'][1]['body'].startswith('**Question: Asking**'))
+        self.assertEqual(len(r['commit_id']), 40)
+        self.assertNotIn('@', json.dumps(r))
+        self.assertNotIn('Gone', json.dumps(r))
+
+    def test_leads_are_opt_in_and_banished_stays_out(self):
+        st = self.table()
+        self.assertNotIn('Lead', json.dumps(ending.review(st)))
+        self.assertIn('**Question: Lead**', json.dumps(ending.review(st, picks=[4])))
+        for bad in ({'picks': [5]}, {'event': 'LGTM'}):
+            with self.assertRaises(B.Refused):
+                ending.review(st, **bad)
+
+
+def git(cwd, *a):
+    return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a], cwd=cwd,
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Home(unittest.TestCase):
+    """A throwaway DELVE_HOME."""
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp())
+        self.home = os.path.join(self.dir, 'home')
+        p = mock.patch.dict(os.environ, DELVE_HOME=self.home)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def put(self, sid='me-app-1', st=None):
+        os.makedirs(delve.folder(sid))
+        B.save(delve.board_path(sid), st or table())
+        return sid
+
+
+class Sessions(Home):
+    """The whole life of a delve against a real git repo. Only GitHub is faked."""
+
+    def setUp(self):
+        super().setUp()
+        origin, self.clone = os.path.join(self.dir, 'origin'), os.path.join(self.dir, 'app')
+        os.makedirs(origin)
+        git(origin, 'init', '-q', '-b', 'main')
+        self.write(origin, 'one\n')
+        git(self.dir, 'clone', '-q', origin, self.clone)
+        self.write(origin, 'one\ntwo\n')
+        self.head = git(origin, 'rev-parse', 'HEAD')
+        git(origin, 'update-ref', 'refs/pull/7/head', self.head)
+        self.pr = {'headRefOid': self.head, 'state': 'OPEN'}
+        real = delve.run
+        fake = lambda *c, **k: real(*c, **k) if c[0] != 'gh' else json.dumps(
+            {'nameWithOwner': 'Me/App'} if c[1] == 'repo' else self.pr)
+        self.sh = cave.sh
+
+        def sh(cmd, cwd=None):
+            if cmd[0] != 'gh':
+                return self.sh(cmd, cwd)
+            if cmd[1:3] == ['pr', 'view']:
+                return json.dumps({'number': 7, 'title': 'T', 'author': {'login': 'x'}, 'baseRefName': 'main',
+                                   'additions': 1, 'deletions': 0, 'changedFiles': 1,
+                                   'headRefOid': self.head, 'commits': []})
+            return git(self.clone, 'diff', 'origin/main', self.head) if cmd[1:3] == ['pr', 'diff'] else ''
+        for target, f in ((delve, fake), (cave, sh)):
+            p = mock.patch.object(target, 'run' if target is delve else 'sh', f)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def write(self, repo, text):
+        with open(os.path.join(repo, 'a.txt'), 'w', newline='\n') as fh:
+            fh.write(text)
+        git(repo, 'add', '.')
+        git(repo, 'commit', '-q', '-m', 'x')
+
+    def refused(self, needle, fn, *a, **k):
+        with self.assertRaises(B.Refused) as e:
+            fn(*a, **k)
+        self.assertIn(needle, str(e.exception))
+
+    def test_new_resume_finish_remove(self):
+        branch = git(self.clone, 'status', '--short', '--branch')
+        sid, brief = delve.new('https://github.com/me/app/pull/7', self.clone)
+        self.assertEqual(sid, 'me-app-7')
+        self.assertIn('TERRAIN', brief)
+        st = B.load(delve.board_path(sid))
+        tree = st['pr']['worktree']
+        self.assertEqual(git(tree, 'rev-parse', 'HEAD'), self.head)
+        self.refused('already a delve', delve.new, 7, self.clone)
+        self.assertEqual(delve.find('#7'), sid)
+
+        # the worktree can go missing between sessions
+        git(self.clone, 'worktree', 'remove', '--force', tree)
+        self.assertTrue(delve.restore_tree(st))
+        self.assertEqual(git(tree, 'rev-parse', 'HEAD'), self.head)
+        self.assertIsNone(delve.moved(st))
+        self.pr = {'headRefOid': 'f' * 40, 'state': 'MERGED'}
+        self.assertIn('merged now', delve.moved(st))
+        self.assertIn('new commits', delve.moved(st))
+
+        with B.transaction(delve.board_path(sid)) as st:
+            B.add_monster(st, monster(file='a.txt', no=2, by='sg'))
+        self.refused('unfinished', delve.remove, sid)
+        done = ending.finish(sid)
+        delve.remove(sid)
+        self.assertEqual(delve.ids(), [])
+        self.assertTrue(os.path.exists(done['md']), 'saved reviews outlive the delve')
+        self.assertFalse(os.path.exists(tree))
+        self.assertEqual(git(self.clone, 'for-each-ref', 'refs/snarkdelve'), '')
+        self.assertEqual(git(self.clone, 'status', '--short', '--branch'), branch, 'the clone is untouched')
+
+    def test_a_failed_start_leaves_nothing_behind(self):
+        with mock.patch.object(cave, 'build', side_effect=B.Refused('no')):
+            self.refused('no', delve.new, 7, self.clone)
+        self.assertEqual(delve.ids(), [])
+        self.assertEqual(len(git(self.clone, 'worktree', 'list').split('\n')), 1)
+        self.assertEqual(git(self.clone, 'for-each-ref', 'refs/snarkdelve'), '')
+
+    def test_uncommitted_work_in_the_worktree_is_not_thrown_away_quietly(self):
+        sid, _ = delve.new(7, self.clone)
+        tree = B.load(delve.board_path(sid))['pr']['worktree']
+        open(os.path.join(tree, 'notes.txt'), 'w').close()
+        self.refused('worktree remove', delve.remove, sid)
+        self.assertEqual(delve.ids(), [sid])
+        delve.remove(sid, force=True)
+        self.assertEqual(delve.ids(), [])
+
+    def test_the_wrong_clone_is_refused(self):
+        self.refused('clone of', delve.new, 'https://github.com/other/thing/pull/7', self.clone)
+
+
+class Ending(Home):
+    def test_a_refused_post_leaves_the_delve_open(self):
+        sid = self.put()
+        with mock.patch.object(ending, 'send', side_effect=B.Refused('GitHub said no')):
+            with self.assertRaises(B.Refused):
+                ending.finish(sid, post='APPROVE')
+        self.assertEqual(B.load(delve.board_path(sid))['status'], 'open')
+
+    def test_posting_happens_once(self):
+        sid = self.put()
+        with mock.patch.object(ending, 'send', return_value='https://gh/1') as send:
+            self.assertEqual(ending.finish(sid, post='COMMENT')['url'], 'https://gh/1')
+            st = B.load(delve.board_path(sid))
+            self.assertEqual((st['status'], st['actions'][-1]['kind']), ('finished', 'finish'))
+            with self.assertRaises(B.Refused):
+                do(st, 'say', text='wait')
+            delve.reopen(sid)
+            with self.assertRaises(B.Refused) as e:
+                ending.finish(sid, post='COMMENT')
+            self.assertIn('already posted', str(e.exception))
+            self.assertEqual(ending.finish(sid)['url'], 'https://gh/1', 'saving again keeps the link')
+            self.assertEqual(send.call_count, 1)
+
+    def test_find_needs_to_be_sure(self):
+        self.put('me-app-1')
+        self.assertEqual(delve.find(), 'me-app-1')
+        self.put('me-lib-1')
+        for ref in (None, '1', '9'):
+            with self.assertRaises(B.Refused):
+                delve.find(ref)
+        self.assertEqual(delve.find('me-lib-1'), 'me-lib-1')
+
+
+class Live(Home):
+    """Real processes, because that is where the races were."""
+    PORT = '8791'
+
+    def setUp(self):
+        super().setUp()
+        self.sid = self.put()
+        self.path = delve.board_path(self.sid)
+        self.env = dict(os.environ, DELVE_PORT=self.PORT, PYTHONPATH=HERE)
+        self.srv = None
+        self.addCleanup(self.stop)
+
+    def start(self):
+        self.srv = subprocess.Popen([sys.executable, os.path.join(HERE, 'table.py')], env=self.env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                return self.get('state')
+            except OSError:
+                time.sleep(0.05)
+        self.fail('the table never came up')
+
+    def stop(self):
+        if self.srv:
+            self.srv.kill()
+            self.srv.wait()
+
+    def url(self, p):
+        return 'http://127.0.0.1:%s%s' % (self.PORT, p if p[:1] in ('/', '') else '/d/%s/%s' % (self.sid, p))
+
+    def get(self, p):
+        with urllib.request.urlopen(self.url(p), timeout=30) as r:
+            return json.load(r)
+
+    def post(self, act, to='act', **headers):
+        r = urllib.request.Request(self.url(to), json.dumps(act).encode(), headers)
+        with urllib.request.urlopen(r, timeout=30) as f:
+            return json.load(f)
+
+    def dm(self, *a):
+        return subprocess.run([sys.executable, os.path.join(HERE, 'dm.py'), *a], env=self.env,
+                              capture_output=True, text=True, encoding='utf-8')
+
+    def test_two_processes_never_lose_a_write(self):
+        code = ("import board as B\n"
+                "for i in range(60):\n"
+                "    with B.transaction(%r) as st: B.note(st, 'sg', 'x')\n" % self.path)
+        n = len(B.load(self.path)['log'])
+        ps = [subprocess.Popen([sys.executable, '-c', code], env=self.env) for _ in range(3)]
+        self.assertEqual([p.wait() for p in ps], [0, 0, 0])
+        self.assertEqual(len(B.load(self.path)['log']) - n, 180)
+
+    def test_wake_sees_everything_once_across_a_restart(self):
+        self.start()
+        self.post({'kind': 'raise', 'file': F, 'line': 11, 'claim': 'why? 🤫', 'snip': 'var x'})
+        out = self.dm('wake').stdout
+        for want in ('ACTION #1 raise', F, 'why? 🤫', 'snip: var x'):
+            self.assertIn(want, out)
+        self.stop()
+        self.start()
+        self.post({'kind': 'say', 'text': 'still here'})
+        out = self.dm('wake').stdout
+        self.assertIn('ACTION #2 say', out)
+        self.assertNotIn('ACTION #1', out)
+
+    def test_a_dm_edit_wakes_the_browser(self):
+        v = self.start()['version']
+        p = subprocess.Popen([sys.executable, '-c',
+                              "import time,board as B\ntime.sleep(.5)\n"
+                              "with B.transaction(%r) as st: B.note(st,'sg','hey')" % self.path], env=self.env)
+        t = time.time()
+        self.assertEqual(self.get('events?since=%d' % v)['log'][-1]['text'], 'hey')
+        self.assertLess(time.time() - t, 5)
+        p.wait()
+
+    def test_other_websites_cannot_act(self):
+        self.start()
+        for h in ({'Origin': 'https://evil.example'}, {'Host': 'evil.example'}):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.post({'kind': 'run', 'cmd': 'calc'}, **h)
+            self.assertEqual(e.exception.code, 403)
+            e.exception.close()
+        self.assertTrue(self.post({'kind': 'say', 'text': 'x'}, Origin=self.url(''))['ok'])
+
+    def test_the_board_knows_when_she_is_listening(self):
+        self.assertFalse(self.start()['listening'])
+        p = subprocess.Popen([sys.executable, os.path.join(HERE, 'dm.py'), 'wake'], env=self.env,
+                             stdout=subprocess.DEVNULL)
+        for _ in range(60):
+            if self.get('state')['listening']:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail('never noticed her')
+        self.post({'kind': 'say', 'text': 'x'})
+        self.assertEqual(p.wait(10), 0)
+
+    def test_the_browser_can_finish_reopen_and_remove(self):
+        self.start()
+        self.assertIn('review', self.post({}, 'preview'))
+        self.assertEqual(self.post({'picks': []}, 'finish')['board']['status'], 'finished')
+        self.assertIn('finished', self.post({'kind': 'say', 'text': 'x'})['refused'])
+        self.assertIn('finished', self.dm('say', 'sg', 'x').stderr + self.dm('-s', '1', 'say', 'sg', 'x').stderr)
+        self.post({'id': self.sid}, '/reopen')
+        self.assertEqual(self.get('/sessions')[0]['status'], 'open')
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.post({'id': '../..'}, '/remove')
+        e.exception.close()
+
+    def test_the_cli_refuses_out_loud(self):
+        r = self.dm('sign', '1', '--by', 'hand')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('Only the Hand signs', r.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()
