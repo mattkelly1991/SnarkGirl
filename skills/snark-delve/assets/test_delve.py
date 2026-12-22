@@ -353,6 +353,9 @@ class Testing(unittest.TestCase):
         st = self.asked(hand=1)
         B.tested(st, 1, 'real', 'the page went blank', out='TypeError')
         self.assertTrue(B.cornered(st['monsters'][0]))
+        st['monsters'][0]['tests'][0]['cmd'] = 'python mine.py'
+        self.assertIn('mine.py', ending.report(st))
+        self.assertNotIn('mine.py', json.dumps(ending.review(st)))
         self.assertIn('**Tested** (reproduced) the page went blank', '\n'.join(ending.argument(st, st['monsters'][0])))
         st = self.asked()
         B.tested(st, 1, 'false', 'tried it ten ways', out='ok')

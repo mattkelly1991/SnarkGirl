@@ -43,8 +43,8 @@ def fenced(text):
     return [f, text, f, '']
 
 
-def argument(st, m):
-    """Who said what about it, in order."""
+def argument(st, m, public=False):
+    """Who said what about it, in order. The commands stay out of the public one: lab scripts are only on this machine."""
     who, L = names(st), []
     for t in m.get('takes', []):
         L.append('- **%s** (%s): %s' % (who.get(t['who'], t['who']), STANCE[t['stance']], prose(t['text'])))
@@ -55,7 +55,7 @@ def argument(st, m):
             L.append('- **In its defence:** %s' % prose(b['defence']))
     for t in m.get('tests', []):
         L += ['- **Tested** (%s) %s' % ({'real': 'reproduced', 'false': 'did not reproduce'}.get(t['verdict'], 'not settled'), prose(t['how']))]
-        if t.get('cmd'):
+        if t.get('cmd') and not public:
             L += ['', *fenced(t['cmd'])]
     return L
 
@@ -149,7 +149,7 @@ def review(st, picks=None, note='', event='COMMENT'):
         if m['st'] != 'slain':
             head = '**Question: %s**' % prose(m['ttl'])
         L = [head, '', prose(m['why']), ''] + fenced(m.get('ev'))
-        talk = argument(st, m)
+        talk = argument(st, m, public=True)
         if talk:
             L += ['<details><summary>How we got there</summary>', ''] + talk + ['', '</details>', '']
         return L
