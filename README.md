@@ -36,6 +36,7 @@ Works with any casing/spacing: `SnarkGirl`, `snarkgirl`, `Snark Girl`, `@SnarkGi
 | **snark-supreme** | The Gauntlet Supreme — the ultimate adversarial review. Council attacks, Sisterhood defends for X rounds, then SnarkGirl delivers the final verdict. Works on PRs and branches. |
 | **snark-battle-royale** | The Battle Royale — 10-20 AI contestants drop onto your diff, hunt real bugs to survive, fight skirmishes over findings, and starve if they find nothing. SnarkGirl is the Game Master. Last one standing wins; the spoils are battle-tested findings. |
 | **snark-world-cup** | The World Cup — a multiplayer football tournament where real people compete by getting PRs reviewed. Each PR review is a match SnarkGirl plays out LIVE on an animated pitch (players, the ball, scoreboard, replay), then standings update. The whole tournament lives as signed, human-readable pages in the repo wiki — anyone can browse it and continue. |
+| **snark-delve** | The Delve — a co-op RPG PR review you play yourself, on a live local board. SnarkGirl is the Dungeon Master, your party is AI teammates you recruit in a tavern, and findings are monsters you argue with or test for real. Ends with a review you can save or post. |
 | **snark-receipts** | Receipts — hands-on live reproduction of a specific bug, OAuth/protocol misconfiguration, or security ticket. Grounds in your repo config (`appsettings.json`, `.env`, routes, sibling client IDs), auto-boots `localhost` if needed, exercises the real flow via Playwright screenshots + HTTP requests, writes a 1-command `repro` script + `RECEIPTS-*.md` bundle so you can verify your fix instantly, and shuts down everything it started. |
 | **snark-trust-issues** | Trust Issues — zero-trust AppSec & trust-boundary QA with receipts. Maps routes, middleware, tenant boundaries, and sinks, deploys a parallel specialist squad (`VelvetRope`, `TenantTea`, `SinkSnob`, `StateSkeptic`, `SupplySideEye`), proves what holds vs what folds via test assertions, benign `localhost` checks, and unbroken call chains, and offers root-cause fixes + re-verification. Scales with `quick` / `standard` / `deep` via the `trust_issues` setting. |
 | **snark-pr-flow** | Owns the full feedback flow for an existing PR: gathers open Claude, Copilot, CodeQL, and human findings; replies to and resolves invalid threads; fixes valid findings on the current branch; validates affected projects; pauses for manual testing; then resolves fixed threads after you commit and push. |
@@ -136,6 +137,19 @@ The biggest gun in the arsenal. SnarkGirl carves your diff into named zones and 
 
 <img width="2558" height="1225" alt="{39B7CFE2-653F-4428-8248-B06CF0C25D8F}" src="https://github.com/user-attachments/assets/3287d4db-14f0-45c8-827a-555c136c3a8c" />
 
+
+**The Delve (Co-op RPG PR Review):**
+> "SnarkGirl, delve #1234"
+
+The only one where **you** play. SnarkGirl tends the tavern, reads you the quest (what the PR is for), and you pick a party: one to four AI teammates from seven classes, each a different vendor's model if you have several. Then you head in. They explore on their own, huddle to tear into each other's findings, and take their own turns. You spend action points to raise issues, pick fights and settle arguments.
+
+- **Findings are monsters.** HP is the evidence still missing, and the code argues back in the author's voice. Prove something is fine and it flees, at no cost to anyone.
+- **Test it for real.** Stop arguing and run it: a script, a unit test, or the actual page in a browser, in a throwaway copy of the PR. The screenshots land on the board.
+- **A kill takes three signatures:** whoever found it, you, and SnarkGirl, who checks it herself.
+- **Talk to your party** any time, or flip on **Auto** and watch SnarkGirl play your turns.
+- **Finish** previews the whole review, then saves it as markdown or posts it with inline comments. It also says what was checked and cleared, and which files nobody opened.
+
+Needs Python 3, `git`, and a signed-in `gh`. Copilot CLI is optional, and lets you mix GPT and Gemini teammates in. Delves are saved, so say "resume the delve" to pick one back up.
 
 **World Cup (Live PR-Review Football Tournament):**
 > "SnarkGirl, kickoff"
@@ -327,6 +341,9 @@ skills/
 │       ├── pitch.html        # Live pitch + tournament view + trophy screen + season replay
 │       ├── gm.py             # Match-day helper — one event, one command
 │       └── wiki.py           # Signed wiki ledger (render-home/render-match/verify/load-home)
+├── snark-delve/              # The Delve — co-op RPG PR review you play on a live local board
+│   ├── SKILL.md
+│   └── assets/               # Board, tavern, rules engine, sessions, test lab (see assets/README.md)
 ├── snark-receipts/           # Receipts — hands-on live bug, auth-flow & ticket repro (localhost, Playwright, 1-command repro script)
 │   └── SKILL.md
 ├── snark-trust-issues/       # Trust Issues — zero-trust AppSec & trust-boundary QA with receipts (quick/standard/deep)

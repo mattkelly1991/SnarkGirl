@@ -8,7 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
-## [Unreleased]
+## [1.25.0] - 2026-12-22
+
+A PR review you play. Built and tested by reviewing real PRs with it, the last of which
+ended in a posted review.
 
 ### Added
 
