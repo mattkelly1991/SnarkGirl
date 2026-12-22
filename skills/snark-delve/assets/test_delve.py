@@ -503,7 +503,8 @@ class Review(unittest.TestCase):
         return st
 
     def test_changed_lines_go_inline_and_the_rest_in_the_body(self):
-        r = ending.review(self.table(), note='Nice work @bob')
+        self.assertEqual(ending.default_picks(self.table()), [1, 2], 'only what everyone signed')
+        r = ending.review(self.table(), picks=[1, 2, 3], note='Nice work @bob')
         self.assertEqual([(c['path'], c['line'], c['side']) for c in r['comments']],
                          [(F, 11, 'RIGHT'), (F, 11, 'RIGHT')])
         self.assertIn('CRITICAL: Loose', r['body'])
@@ -703,7 +704,88 @@ class Sessions(Home):
         self.refused('clone of', delve.new, 'https://github.com/other/thing/pull/7', self.clone)
 
 
+class Amend(unittest.TestCase):
+    """The review says what the party concluded, not what somebody first thought."""
+    refused = Rules.refused
+
+    def disputed(self):
+        st = table(name='The Second Pour', ttl='retrying fails forever', why='there is no retry path')
+        B.add_monster(st, monster(name='Premature Decanter', ttl='the upload returns 500'))
+        do(st, 'endturn')
+        B.huddle(st)
+        B.take(st, 1, 'ranger', 'refute', 'a retry fixes it, unlike Premature Decanter or #2, see PR #2')
+        B.damage(st, 1, 2, 'delver', 'it always fails', 'hm')
+        return st
+
+    def test_the_review_uses_the_new_words_and_only_the_file_keeps_the_old(self):
+        st = self.disputed()
+        self.assertEqual(list(ending.disputed(st)), [1])
+        B.amend(st, 1, 'the retry works', ttl='the first try fails', why='it needs a second try')
+        self.assertEqual(ending.disputed(st), {})
+        public, md = json.dumps(ending.review(st, picks=[1])), ending.report(st)
+        self.assertIn('**Question: the first try fails**', public)
+        for old in ('forever', 'no retry path', 'it always fails', 'a retry fixes it'):
+            self.assertNotIn(old, public)
+            self.assertIn(old, md)
+        B.huddle(st)
+        B.take(st, 1, 'delver', 'refute', 'still wrong')
+        self.assertEqual(ending.disputed(st), {1: ['disputed: still wrong']}, 'a new objection counts again')
+
+    def test_a_claim_can_stand_and_a_posted_one_cannot_change(self):
+        st = self.disputed()
+        self.refused('Say what changed', B.amend, st, 1, ' ', ttl='x')
+        self.refused('already says', B.amend, st, 1, 'x', ttl='retrying fails forever')
+        self.refused('Nobody has disputed', B.amend, st, 2, 'x')
+        B.sign(st, 1, 'sg')
+        B.amend(st, 1, 'checked the retry, it is never reached')
+        self.assertEqual(ending.disputed(st), {})
+        self.assertIn('it stands:** checked the retry', json.dumps(ending.review(st, picks=[1])))
+        self.assertFalse(st['monsters'][0]['amended'][0]['signed'])
+        st['ending'] = {'url': 'https://gh/1', 'head': st['pr']['head']}
+        self.refused('already posted', B.amend, st, 1, 'x', ttl='y')
+
+    def test_withdrawn_evidence_and_a_failed_test_are_doubts_too(self):
+        st = self.disputed()
+        B.retract(st, 1, 1, 'it does not')
+        self.assertEqual(len(ending.disputed(st)[1]), 2)
+        st = self.disputed()
+        st['turn'] = 'hand'
+        do(st, 'test', monster=2)
+        st['monsters'][1]['st'] = 'slain'
+        B.tested(st, 2, 'false', 'fine ten times', out='ok')
+        self.assertEqual(ending.disputed(st)[2], ['did not reproduce: fine ten times'])
+
+    def test_the_author_never_reads_the_boards_names(self):
+        st = self.disputed()
+        public = json.dumps(ending.review(st, picks=[1]), ensure_ascii=False)
+        self.assertNotIn('Premature Decanter', public)
+        self.assertIn('unlike \u201cthe upload returns 500\u201d or \u201cthe upload returns 500\u201d, see PR #2', public)
+        for bad in ('worse than Premature Decanter', 'as The Ranger said', 'like [[m:2|x]]', 'see #2'):
+            self.refused('Say it without' if '#' not in bad else 'Use the name', B.add_monster, st, monster(why=bad))
+        B.no_numbers(st, 'PR #2, issue #1, me/app#1 and #4570')
+        self.refused('[[m:1|The Second Pour]]', B.no_numbers, st, 'so #1 is real')
+
+    def test_a_late_result_still_reaches_the_review(self):
+        st = table()
+        do(st, 'test', monster=1)
+        st['open'] = []                                              # the request was closed without one
+        B.tested(st, 1, 'real', 'the page went blank', out='boom')
+        self.assertIn('the page went blank', json.dumps(ending.review(st, picks=[1])))
+        B.flee(st, 1, 'sg', 'fixed upstream')
+        B.tested(st, 1, 'real', 'no, it still happens', out='boom')
+        self.assertTrue(B.cornered(st['monsters'][0]))
+
+
 class Ending(Home):
+    def test_chat_cannot_post_a_disputed_claim(self):
+        sid = self.put()
+        with B.transaction(delve.board_path(sid)) as st:
+            st['monsters'][0].update(st='slain', hp=0, takes=[{'who': 'ranger', 'stance': 'refute', 'text': 'no', 'round': 1}])
+        r = subprocess.run([sys.executable, os.path.join(HERE, 'delve.py'), 'finish', '1', '--post', 'COMMENT'],
+                           capture_output=True, text=True, encoding='utf-8', env=dict(os.environ, PATH=''))
+        self.assertIn('Not posted', r.stderr)
+        self.assertEqual(B.load(delve.board_path(sid))['status'], 'open')
+
     def test_a_refused_post_leaves_the_delve_open(self):
         sid = self.put()
         with mock.patch.object(ending, 'send', side_effect=B.Refused('GitHub said no')):
@@ -848,7 +930,7 @@ class Keeper(Home):
                                            capture_output=True, text=True, env=dict(os.environ))
         self.assertIn('only makes moves', run([['wake']]).stderr)
         self.assertIn('valid JSON', run([['add-monster', '{oops']]).stderr)
-        self.assertIn('added #2', run([['add-monster', monster(why='two' + chr(10) + 'lines "quoted"')]]).stdout)
+        self.assertIn('added [id 2]', run([['add-monster', monster(why='two' + chr(10) + 'lines "quoted"')]]).stdout)
         r = run([['say', 'sg', 'one'], ['sign', '1', '--by', 'hand'], ['say', 'sg', 'two']])
         self.assertIn('Move 2 (sign)', r.stderr)
         self.assertEqual(B.load(self.path)['log'][-1]['text'], 'one')

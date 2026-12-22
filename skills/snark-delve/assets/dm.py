@@ -31,6 +31,8 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py show                      # --monster 4 numbers its exchanges
     python dm.py retract 4 2 --why "..."   # exchange 2 did not hold up; give the HP back
     python dm.py park 4 --why "..."        # a test nobody here can run
+    python dm.py amend 4 --ttl "..." --why "..." --because "..."   # the card was wrong; the review is written from it
+    python dm.py amend 4 --because "..."  # it was disputed, and it stands as written
     python dm.py take-over                 # from a called-back SnarkGirl
 
 Starting, resuming, finishing and removing delves is delve.py's job.
@@ -112,7 +114,7 @@ def who(st):
 def exchanges(st, mid):
     """One monster's argument so far, numbered for `retract`."""
     m = B.need_monster(st, mid)
-    print('#%s %s  %s/%s' % (m['id'], m['name'], m['hp'], m['max']))
+    print('[id %s] %s  %s/%s\n  %s\n  %s' % (m['id'], m['name'], m['hp'], m['max'], m['ttl'], m['why']))
     for i, b in enumerate(st['bouts'].get(str(m['id']), []), 1):
         print('  %d. %s, %s HP%s: %s' % (i, b['by'], b.get('took', b.get('dmg')),
                                          ', WITHDRAWN' if b.get('withdrawn') else '', b['claim'][:300]))
@@ -141,14 +143,14 @@ def show(st, sid):
                 else '[banished]' if B.banished(st, m) else '[CORNERED]' if B.cornered(m) else '')
         eng = ' <ENGAGED>' if st['eng'].get(str(m['id'])) else ''
         sgn = st['sign'].get(str(m['id']), {})
-        print('  #%-4s %-30s %s/%s %s%s%s' % (
+        print('  [id %s] %-30s %s/%s %s%s%s' % (
             m['id'], m['name'][:30], m['hp'], m['max'], mark, eng,
             (' signed:' + ','.join(sgn)) if sgn else ''))
     for o in B.pressing(st):
         print('  !! #%d %s is waiting on you: %s' % (o['id'], o['kind'], o['text'][:80]))
     for o in st['open']:
         if o.get('parked'):
-            print('  !! the test of #%s is parked: %s' % (o['monster'], o['parked'][:100]))
+            print('  !! the test of [id %s] is parked: %s' % (o['monster'], o['parked'][:100]))
     for r in jobs.busy(sid):
         print('  .. %s' % jobs.describe(r))
     for r in jobs.unposted(st, sid):
@@ -156,13 +158,17 @@ def show(st, sid):
     for x in st['mail']:
         print('  !! %s owes the Hand an answer to: %s' % (x['to'], x['text'][:80]))
     for m in B.unheard(st):
-        print('  !! nobody else has weighed in on #%s %s' % (m['id'], m['name']))
+        print('  !! nobody else has weighed in on [id %s] %s' % (m['id'], m['name']))
+    for m in st['monsters']:
+        for d in B.disputed(st, m)[:1]:
+            print('  !! [id %s] %s was argued against, and its card has not changed since. `amend` it: %s' % (m['id'], m['name'], d[:200]))
     for m in B.unanswered(st):
         print('  !! %s owes the Hand an answer' % m['name'])
 
 
 # ---------------------------------------------------------------- moves
 def do_say(st, a):
+    B.no_numbers(st, a.text, a.one, *(a.offer or []))
     if a.ap:
         B.spend(st, a.who, a.ap)
     if a.room:
@@ -189,7 +195,7 @@ def do_add(st, a):
     done = []
     for m in data if isinstance(data, list) else [data]:
         B.add_monster(st, m)
-        done.append('added #%s %s%s' % (
+        done.append('added [id %s] %s%s' % (
             m['id'], m['name'],
             '' if m['line'] is not None else ' (no diff line matched - check `no` or `anchor`)'))
     return '\n'.join(done)
@@ -270,6 +276,7 @@ def move(sid, a):
 MOVES = {
     'park': lambda st, a: B.park(st, a.monster, a.why) or 'parked. It no longer holds up the turn.',
     'retract': lambda st, a: B.retract(st, a.monster, a.exchange, a.why) and 'withdrawn.',
+    'amend': lambda st, a: B.amend(st, a.monster, a.because, ttl=a.ttl, why=a.why, ev=a.ev, sev=a.sev) and 'on the card.',
     'tested': do_tested,
     'howto': do_howto,
     'propose': do_propose,
@@ -361,6 +368,10 @@ def parser():
     pk.add_argument('monster'); pk.add_argument('--why', required=True)
     rt = sub.add_parser('retract', help='withdraw an exchange that did not hold up, and give the HP back')
     rt.add_argument('monster'); rt.add_argument('exchange', type=int); rt.add_argument('--why', required=True)
+    an = sub.add_parser('amend', help='correct a card, or say why it stands; the review is written from it')
+    an.add_argument('monster'); an.add_argument('--because', required=True, help='what changed your mind, or why it stands')
+    an.add_argument('--ttl', help='the finding in one line, for the PR author')
+    an.add_argument('--why', help='the explanation, for the PR author'); an.add_argument('--ev'); an.add_argument('--sev')
     return ap
 
 

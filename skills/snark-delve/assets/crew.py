@@ -136,8 +136,8 @@ def small_talk(st, p, text, again):
     names = {x['id']: x['n'] for x in st['party']}
     names.update(sg='SnarkGirl', hand='The player')
     doing = [x['t'] for x in st['progress'] if x['who'] == p['id']][-3:]
-    board = ['#%s %s (%s, %s/%s HP, found by %s): %s' % (
-        m['id'], m['name'], m['st'], m['hp'], m['max'], names.get(m['by'], m['by']), m['ttl']) for m in st['monsters']]
+    board = ['%s (%s, %s/%s HP, found by %s): %s' % (
+        m['name'], m['st'], m['hp'], m['max'], names.get(m['by'], m['by']), m['ttl']) for m in st['monsters']]
     said = ['%s: %s' % (names.get(e['who'], e['who']), e['text'][:500]) for e in st['log'][-14:]]
     who = '' if again else """You are %s, a teammate in The Delve, a co-op RPG review of a pull request. %s
 Your lens: %s

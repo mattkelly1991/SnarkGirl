@@ -188,7 +188,7 @@ def unposted(st, sid):
             continue
         if kind == 'test':
             m = B.monster(st, key)
-            heard = not (m and B.testing(st, m)) or any(t['at'] > r['at'] for t in m.get('tests', []))
+            heard = not m or any(t['at'] > r['at'] for t in m.get('tests', []))
         else:
             heard = any(e['who'] == key and e['at'] > (r['end'] or r['at']) and (e.get('kind') == 'turn' or e.get('stance'))
                         for e in st['log'])
@@ -198,7 +198,7 @@ def unposted(st, sid):
 
 
 def describe(r):
-    what = 'the test of #%s' % r['monster'] if r['kind'] == 'test' else "%s's report" % r.get('who')
+    what = 'the test of [id %s]' % r['monster'] if r['kind'] == 'test' else "%s's report" % r.get('who')
     how = {'running': 'still going', 'done': 'finished' + (', exit %s' % r['exit'] if r['exit'] else ''), 'late': 'ran out of time',
            'stopped': 'was stopped', 'failed': 'could not start', 'lost': 'died without finishing'}[r['state']]
     return '%s: %s. %s' % (what, how, r['out'].replace('\\', '/'))

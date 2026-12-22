@@ -11,7 +11,7 @@ PROCESSES, so a threading lock alone loses writes; the lock file does not.
 
 Every mutation bumps `version`. Clients long-poll on it.
 """
-import contextlib, hashlib, json, os, threading, time
+import contextlib, hashlib, json, os, re, threading, time
 
 import party as P
 
@@ -47,6 +47,8 @@ SEVS = {'high': 'high', 'critical': 'high', 'med': 'med', 'medium': 'med',
         'major': 'med', 'low': 'low', 'minor': 'low'}
 STANCES = {'back': '\U0001F44D', 'refute': '\U0001F6D1', 'build': '\U0001F9E9'}
 MONSTER_NEEDS = ('name', 'ttl', 'why', 'ev', 'file', 'by', 'sev')
+LINK = re.compile(r'\[\[(m|p|file):([^|\]]+)\|([^\]]+)\]\]')      # [[m:4|The Wyrm]], which the board draws as a link
+NUMBER = re.compile(r'(?<![\w/&])(?<!PR )(?<!issue )(?<!Issue )(?<!request )#(\d+)\b')      # #4, unless it says PR or issue
 
 
 class Refused(Exception):
@@ -167,8 +169,28 @@ def monster(st, mid):
 def need_monster(st, mid):
     m = monster(st, mid)
     if not m:
-        raise Refused('There is no monster #%s.' % mid)
+        raise Refused('There is no monster with the id %s.' % mid)
     return m
+
+
+def no_numbers(st, *texts):
+    """The player sees names. A bare #4 means nothing to them, and on GitHub it links to issue 4."""
+    for n in NUMBER.findall(' '.join(str(t or '') for t in texts)):
+        m = monster(st, n)
+        if m:
+            raise Refused('Nobody can see that number. Use the name: [[m:%s|%s]] in a message, just %s anywhere else. '
+                          'If you mean the real one, write "PR #%s" or "issue #%s".' % (n, m['name'], m['name'], n, n))
+
+
+def for_the_author(st, *texts):
+    """`ttl` and `why` are posted on the PR, and its author has never seen this board."""
+    no_numbers(st, *texts)
+    text = ' '.join(str(t or '') for t in texts)
+    known = [m['name'] for m in st['monsters'] if ' ' in m['name']] + [p['n'] for p in st['party']]
+    hit = LINK.search(text)
+    hit = hit.group(0) if hit else next((n for n in known if n in text), None)
+    if hit:
+        raise Refused('ttl and why go to the PR author, who has never seen this board. Say it without "%s".' % hit)
 
 
 def alive(m):
@@ -524,6 +546,58 @@ def propose(st, mid, who, how, why=''):
     return m
 
 
+def doubts(m):
+    """What was said against a finding that its card has not answered yet."""
+    out = ['disputed: ' + t['text'] for t in m.get('takes', []) if t['stance'] == 'refute' and not t.get('seen')]
+    return out + ['did not reproduce: ' + t['how'] for t in m.get('tests', [])[-1:] if t['verdict'] == 'false' and not t.get('seen')]
+
+
+def disputed(st, m):
+    """doubts(), plus evidence that was withdrawn. Only for findings that could still be posted."""
+    if m['st'] == 'fled' or banished(st, m):
+        return []
+    return doubts(m) + ['withdrawn: %s (%s)' % (b['claim'], b['withdrawn'])
+                        for b in st['bouts'].get(str(m['id']), []) if b.get('withdrawn') and not b.get('seen')]
+
+
+def amend(st, mid, because, **new):
+    """The card says what is true now, not what somebody first thought. The review is written from it.
+
+    With nothing new to say, this puts on record why the finding stands as written.
+    """
+    m = need_monster(st, mid)
+    if m['st'] == 'fled' or banished(st, m):
+        raise Refused('%s is off the board. Nobody will be told about it.' % m['name'])
+    done = st['ending'] or {}
+    if done.get('url') and done.get('head') == st['pr'].get('head'):
+        raise Refused('The review is already posted: %s' % done['url'])
+    if not str(because or '').strip():
+        raise Refused('Say what changed your mind.')
+    new = {k: v for k, v in new.items() if str(v or '').strip()}
+    if 'sev' in new:
+        new['sev'] = SEVS.get(str(new['sev']).lower())
+        if not new['sev']:
+            raise Refused('Severity is high, med or low.')
+    if new and all(m.get(k) == v for k, v in new.items()):
+        raise Refused('That is what it already says.')
+    if not new and not disputed(st, m):
+        raise Refused('Nobody has disputed it. Say what changes.')
+    for_the_author(st, new.get('ttl'), new.get('why'))
+    m.setdefault('amended', []).append({
+        'because': because, 'was': {k: m.get(k) for k in new}, 'round': st['round'], 'at': time.time(),
+        'signed': bool(new and st['sign'].get(str(m['id'])))})
+    # what was said about the old words is history, and does not belong under the new ones
+    for x in m.get('takes', []) + m.get('tests', []) + st['bouts'].get(str(m['id']), []) + m['amended'][:-1]:
+        if x.get('defence', '') is not None:           # an argument still waiting for its answer is not history
+            x['seen'] = True
+            if new:
+                x['old'] = True
+    m.update(new)
+    note(st, 'sg', '%s: %s' % ('Reworded %s' % m['name'] if new else '%s stands as written' % m['name'], because),
+         icon='\u270f\ufe0f', monster=m['id'])
+    return m
+
+
 def testing(st, m):
     return next((o for o in st['open'] if o['kind'] == 'test' and str(o['monster']) == str(m['id'])), None)
 
@@ -539,7 +613,8 @@ def tested(st, mid, verdict, how, cmd='', out='', shots=()):
     """
     m = need_monster(st, mid)
     asked = testing(st, m)
-    if not asked:
+    # a result can come in after its request was closed; it still has to reach the review
+    if not asked and not any(a['kind'] == 'test' and str(a.get('monster')) == str(m['id']) for a in st['actions']):
         raise Refused('The Hand did not ask for %s to be tested.' % m['name'])
     if verdict not in VERDICTS:
         raise Refused('A test ends in one of: %s.' % ', '.join(VERDICTS))
@@ -552,8 +627,9 @@ def tested(st, mid, verdict, how, cmd='', out='', shots=()):
     progress(st, '')
     if verdict == 'false' and alive(m):
         return flee(st, mid, 'sg', 'Tested for real: %s' % how)
-    if verdict == 'real' and alive(m):
+    if verdict == 'real' and m['st'] != 'slain':              # even one that fled: it happened
         dealt, m['hp'], m['st'] = m['hp'], 0, 'wounded'
+        m.pop('cleared', None)
         note(st, 'sg', 'Tested for real: it happened. %s' % how, icon='\U0001F9EA', monster=m['id'], dmg=dealt, beat='hit')
     else:
         note(st, 'sg', '%s %s' % (VERDICTS[verdict], how), icon='\U0001F9EA', monster=m['id'])
@@ -870,6 +946,7 @@ def add_monster(st, m):
         raise Refused('That monster is missing: %s.' % ', '.join(missing))
     if m['by'] != 'sg' and not member(st, m['by']):
         raise Refused('Nobody called %s is at this table.' % m['by'])
+    for_the_author(st, m['ttl'], m['why'])
     sev = SEVS.get(str(m['sev']).lower())
     if not sev:
         raise Refused('Severity is high, med or low - not %s.' % m['sev'])

@@ -310,7 +310,14 @@ def main():
             print('\nboard: %s/d/%s/' % (BASE, sid))
         elif a.cmd == 'finish':
             import ending
-            done = ending.finish(find(a.delve), note=a.note, post=a.post)
+            sid = find(a.delve)
+            st = B.load(board_path(sid))
+            wrong = {i: d for i, d in ending.disputed(st).items() if i in ending.default_picks(st)}
+            if a.post and wrong:
+                raise B.Refused('Not posted. These still say what they said before somebody disputed them:\n%s\n'
+                                '`dm.py amend` each one, or put on record why it stands.' % '\n'.join(
+                                    '  [id %s] %s\n    %s' % (i, B.monster(st, i)['name'], '\n    '.join(d)) for i, d in wrong.items()))
+            done = ending.finish(sid, note=a.note, post=a.post)
             print('saved:  %s' % done['md'])
             if done.get('url'):
                 print('posted: %s' % done['url'])

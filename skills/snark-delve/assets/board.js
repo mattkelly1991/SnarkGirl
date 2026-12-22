@@ -247,7 +247,7 @@ function anno(){
        <span style="opacity:.6">· click to expand</span></div>
       <div class="body"><div class="why">${esc(m.why)}</div><div class="ev">${esc(m.ev)}</div>
       ${m.cleared?`<div class="why">🌫️ ${esc(m.cleared)}</div>`:''}
-      ${tests(m)}${takes(m)}${bouts(m,col)}
+      ${amended(m)}${tests(m)}${takes(m)}${bouts(m,col)}
       <div class="btns">${btns(m)}</div></div>`;
     host.appendChild(d);
     const ln=document.getElementById('L'+m.line);
@@ -286,6 +286,8 @@ function btns(m){
   if(!testOn(m)) out.push(actBtn((m.wants||[]).length?`🧪 test it, like ${m.wants.map(w=>nameOf(w).n).join(' and ')} said`:'🧪 test it, ends your turn',1,`openTest(${m.id})`,(m.wants||[]).length?'go':''));
   if(mine) out.push(actBtn('🏳️ flee',1,`act('flee',{monster:${m.id}})`), actBtn('🔥 banish',1,`banish(${m.id})`));
   return out.join('')+ask; }
+const amended = m => (m.amended||[]).map(a=>{ const was=[a.was.ttl,a.was.why].filter(Boolean).join(' ');
+  return `<div class="why amd">${Object.keys(a.was).length?'✏️ Reworded':'✔️ Stands as written'}: ${esc(a.because)}${was?`<br><s>${esc(was)}</s>`:''}</div>`; }).join('');
 const testOn = m => (S.open||[]).find(o=>o.kind==='test'&&String(o.monster)===String(m.id));
 const TV2 = {real:['It happened','#ff8f8f'],false:['It did not happen','#7ddb8f'],unclear:['Not settled','#e8b44a']};
 const tests = m => { const o=testOn(m);
@@ -371,7 +373,7 @@ function dlgR(){
     const who = e.who==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : nameOf(e.who);
     const body = e.kind==='turn'
       ? `<div class="tx">${links(ticks(linkify(esc(e.one||e.text))))}</div>
-         ${e.one&&e.text?`<div class="tx it">“${links(ticks(esc(e.text)))}”</div>`:''}`
+         ${e.one&&e.text?`<div class="tx it">“${links(ticks(linkify(esc(e.text))))}”</div>`:''}`
       : `<div class="tx">${e.icon?e.icon+' ':''}${links(ticks(chipRefs(chipMentions(e.text||''))))}</div>`;
     const ask = e.offers ? `<div class="offers">${e.offers.map((t,i)=> e.chosen==null
         ? `<button onclick="this.closest('.offers').classList.add('sent');act('choose',{offer:${e.offer},pick:${i}})">${esc(t)}</button>`
@@ -568,10 +570,10 @@ async function openFinish(){
   const g={slain:[],corn:[],up:[]};
   (S.monsters||[]).forEach(m=>{ if(m.st==='slain') g.slain.push(m); else if((verdictOf(m)||{}).v==='banished'||!alive(m)) return;
     else (cornered(m)?g.corn:g.up).push(m); });
-  FIN={picks:new Set([...g.slain,...g.corn].map(m=>m.id)),tab:'review',busy:false};
+  FIN={picks:new Set(g.slain.map(m=>m.id)),tab:'review',busy:false};
   const row=m=>`<label class="fr"><input type="checkbox" ${FIN.picks.has(m.id)?'checked':''}
       onchange="this.checked?FIN.picks.add(${m.id}):FIN.picks.delete(${m.id});preview()">
-    <span><b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> ${esc(m.ttl)}${signersOf(m.id).hand==='auto'?' <span class="autot">🤖 signed on auto, have a look</span>':''}</span></label>`;
+    <span><b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> ${esc(m.ttl)}${signersOf(m.id).hand==='auto'?' <span class="autot">🤖 signed on auto, have a look</span>':''}<span class="dbt" id="dbt${m.id}"></span></span></label>`;
   const part=(t,ms,h)=>ms.length?`<div class="exhl">${t} (${ms.length})</div><div class="hintline" style="margin:0 0 4px">${h}</div>${ms.map(row).join('')}`:'';
   const d=dark(), posted=S.ending&&S.ending.url;
   document.getElementById('sheet').innerHTML=`<div class="fin">
@@ -580,7 +582,7 @@ async function openFinish(){
     <div class="tg3">pick what goes in the review, read it, then save it or post it</div></div></div>
    <div class="fcols"><div class="fpick">
      ${part('💀 Confirmed',g.slain,'Signed by everyone. These are findings.')}
-     ${part('⚖️ Cornered',g.corn,'Not signed yet. These go in as questions.')}
+     ${part('⚖️ Cornered',g.corn,'Not everyone signed. Off unless you add them, and then they go in as questions.')}
      ${part('👾 Still standing',g.up,'Nobody settled these. Off unless you want to ask.')}
      ${!g.slain.length&&!g.corn.length&&!g.up.length?'<div class="hintline">No findings. The review will say what was checked.</div>':''}
      ${d.length?`<div class="hintline">🌑 ${d.length} file${d.length>1?'s':''} nobody entered. The review names ${d.length>1?'them':'it'}.</div>`:''}
@@ -590,6 +592,7 @@ async function openFinish(){
      <div class="ftabs"><button class="tg on" data-t="review" onclick="finTab('review')">PR review</button>
        <button class="tg" data-t="md" onclick="finTab('md')">Markdown file</button></div>
      <div id="fout"></div></div></div>
+   <div id="fdbt"></div>
    <div class="netbar" id="ferr"></div>
    <div class="fact">
      <button class="cl" onclick="closeSheet()">not yet</button><span style="flex:1"></span>
@@ -601,7 +604,14 @@ async function openFinish(){
 function finTab(t){ FIN.tab=t; document.querySelectorAll('.ftabs .tg').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); drawPreview(); }
 async function preview(){ const mine=FIN.n=(FIN.n||0)+1;
   const x=await send1('preview',{picks:[...FIN.picks],note:fnotebox.value});
-  if(mine!==FIN.n) return; if(x.refused) return finErr(x.refused); finErr(''); FIN.x=x; drawPreview(); }
+  if(mine!==FIN.n) return; if(x.refused) return finErr(x.refused); finErr(''); FIN.x=x; drawDoubts(); drawPreview(); }
+function drawDoubts(){ const d=FIN.x.disputed||{};
+  Object.keys(d).forEach(id=>{ const el=document.getElementById('dbt'+id); if(el) el.innerHTML='⚠️ '+esc(d[id].join(' · ')); });
+  const on=Object.keys(d).filter(id=>FIN.picks.has(+id));
+  fdbt.innerHTML=on.length?`<div class="dbar"><span>⚠️ ${on.length===1?'One ticked finding was':on.length+' ticked findings were'} argued against, and the card has not changed since. Posting would repeat the first version.</span>
+    <button class="cl" onclick="askDoubts()">🕯️ Have SnarkGirl check</button></div>`:''; }
+function askDoubts(){ const n=Object.keys(FIN.x.disputed).filter(id=>FIN.picks.has(+id)).map(id=>mon(id).name);
+  closeSheet(); act('say',{to:['sg'],text:'Before I finish, check that the cards still say what we found: '+n.join(', ')+'. Tell me when they are right.'}); }
 function drawPreview(){ if(!FIN.x) return; const r=FIN.x.review, box=t=>`<pre>${esc(t)}</pre>`;
   fout.innerHTML = FIN.tab==='md' ? box(FIN.x.md)
     : `<div class="hintline">The review itself</div>${box(r.body)}`

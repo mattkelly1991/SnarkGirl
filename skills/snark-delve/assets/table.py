@@ -218,7 +218,8 @@ class H(http.server.BaseHTTPRequestHandler):
                     'md': ending.report(st, msg.get('note', '')),
                     'review': ending.review(st, msg.get('picks'), msg.get('note', ''),
                                             msg.get('event') or 'COMMENT'),
-                    'picks': ending.default_picks(st)})
+                    'picks': ending.default_picks(st),
+                    'disputed': ending.disputed(st)})
             if path == 'finish':
                 done = ending.finish(sid, msg.get('picks'), msg.get('note', ''), msg.get('post'))
                 return self._json({'ok': True, 'ending': done,

@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.25.2] - 2026-12-22
+
+### Fixed
+
+- **The Delve posts what the party concluded, not what somebody first thought.**
+  Reviews were written from each finding's original text, even after a teammate
+  or a test had disproved part of it. `dm.py amend` now corrects the card, the
+  review uses the corrected text, and the first version stays in your own file.
+- Finish ticks only findings everyone signed. Cornered ones are yours to add.
+- Finish warns about findings that were argued against and never corrected, and
+  posting from chat refuses them.
+- Monster names no longer leak into the review.
+- A test result that arrives after its request was closed can still be recorded,
+  so it reaches the review.
+- SnarkGirl calls monsters by name. She used to say "#1", which nobody else could see.
+
 ## [1.25.1] - 2026-12-22
 
 ### Fixed

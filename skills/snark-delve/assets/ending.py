@@ -24,7 +24,27 @@ def unping(t):
 
 
 def prose(t):
-    return ' '.join(unping(t).split())
+    return ' '.join(unping(B.LINK.sub(r'\3', str(t or ''))).split())
+
+
+def outside(st, t, this=None):
+    """prose() for the PR author, who has never seen the board: a monster is called by what is wrong, not by its name."""
+    def call(m):
+        return 'this finding' if m is this else '\u201c%s\u201d' % m['ttl']
+
+    def link(x):
+        m = B.monster(st, x.group(2)) if x.group(1) == 'm' else None
+        return call(m) if m else x.group(3)
+
+    def number(x):
+        m = B.monster(st, x.group(1))
+        return call(m) if m else x.group(0)
+
+    t = B.NUMBER.sub(number, B.LINK.sub(link, str(t or '')))
+    for m in sorted(st['monsters'], key=lambda m: -len(m['name'])):
+        if ' ' in m['name']:                # a one-word name could be any word
+            t = t.replace(m['name'], call(m))
+    return prose(t)
 
 
 def names(st):
@@ -44,23 +64,38 @@ def fenced(text):
 
 
 def argument(st, m, public=False):
-    """Who said what about it, in order. The commands stay out of the public one: lab scripts are only on this machine."""
+    """Who said what about it, in order.
+
+    The public one leaves out the commands (lab scripts are only on this machine)
+    and whatever was said about wording that has since been corrected.
+    """
     who, L = names(st), []
+    say = (lambda t: outside(st, t, m)) if public else prose
     for t in m.get('takes', []):
-        L.append('- **%s** (%s): %s' % (who.get(t['who'], t['who']), STANCE[t['stance']], prose(t['text'])))
+        if not (public and t.get('old')):
+            L.append('- **%s** (%s): %s' % (who.get(t['who'], t['who']), STANCE[t['stance']], say(t['text'])))
     for b in st['bouts'].get(str(m['id']), []):
+        if public and b.get('old'):
+            continue
         if b.get('withdrawn'):
             if not public:
                 L.append('- **%s, withdrawn:** %s (%s)' % (who.get(b['by'], b['by']), prose(b['claim']), prose(b['withdrawn'])))
             continue
         if b.get('claim'):
-            L.append('- **%s:** %s' % (who.get(b['by'], b['by']), prose(b['claim'])))
+            L.append('- **%s:** %s' % (who.get(b['by'], b['by']), say(b['claim'])))
         if b.get('defence'):
-            L.append('- **In its defence:** %s' % prose(b['defence']))
+            L.append('- **In its defence:** %s' % say(b['defence']))
     for t in m.get('tests', []):
-        L += ['- **Tested** (%s) %s' % ({'real': 'reproduced', 'false': 'did not reproduce'}.get(t['verdict'], 'not settled'), prose(t['how']))]
+        L += ['- **Tested** (%s) %s' % ({'real': 'reproduced', 'false': 'did not reproduce'}.get(t['verdict'], 'not settled'), say(t['how']))]
         if t.get('cmd') and not public:
             L += ['', *fenced(t['cmd'])]
+    for a in m.get('amended', []):
+        if not a['was']:
+            if not (public and a.get('old')):
+                L.append('- **Checked again, and it stands:** %s' % say(a['because']))
+        elif not public:
+            L.append('- **Reworded in round %d:** %s It used to say: %s' % (a['round'], prose(a['because']), ' / '.join(
+                prose(a['was'][k]) for k in ('sev', 'ttl', 'why', 'ev') if k in a['was'])))
     return L
 
 
@@ -75,8 +110,8 @@ def groups(st):
     }
 
 
-def cleared(ms):
-    return ['- **%s** %s: %s' % (prose(m['ttl']), where(m), prose(m.get('cleared') or m['why']))
+def cleared(ms, say=prose):
+    return ['- **%s** %s: %s' % (say(m['ttl']), where(m), say(m.get('cleared') or m['why']))
             for m in ms]
 
 
@@ -97,7 +132,8 @@ def report(st, note=''):
              where(m), '', prose(m['why']), ''] + fenced(m.get('ev')) + argument(st, m)
         if m['st'] == 'slain':
             L += ['', 'Signed by %s.' % ', '.join(
-                who.get(w, w) + (' (on auto)' if v == 'auto' else '') for w, v in st['sign'].get(str(m['id']), {}).items())]
+                who.get(w, w) + (' (on auto)' if v == 'auto' else '') for w, v in st['sign'].get(str(m['id']), {}).items())
+                + (' The wording changed after that.' if any(a['signed'] for a in m.get('amended', [])) else '')]
         return L + ['']
 
     def section(title, ms, why=None):
@@ -134,9 +170,13 @@ def on_a_changed_line(st, m):
 
 
 def default_picks(st):
-    """Confirmed bugs and open questions. Unsettled leads are opt-in."""
-    g = groups(st)
-    return [m['id'] for m in g['slain'] + g['cornered']]
+    """What everyone signed. Anything less certain goes on somebody's PR only if the player adds it."""
+    return [m['id'] for m in groups(st)['slain']]
+
+
+def disputed(st):
+    """Findings that would be posted with a claim somebody argued against, and that nobody has gone back to."""
+    return {m['id']: d for m in st['monsters'] for d in [B.disputed(st, m)] if d}
 
 
 def review(st, picks=None, note='', event='COMMENT'):
@@ -149,10 +189,9 @@ def review(st, picks=None, note='', event='COMMENT'):
         raise B.Refused('Only findings still on the board can go in the review.')
 
     def write(m):
-        head = '**%s: %s**' % (SEV.get(m['sev'], m['sev']), prose(m['ttl']))
-        if m['st'] != 'slain':
-            head = '**Question: %s**' % prose(m['ttl'])
-        L = [head, '', prose(m['why']), ''] + fenced(m.get('ev'))
+        say = lambda t: outside(st, t, m)
+        head = '**%s: %s**' % (SEV.get(m['sev'], m['sev']) if m['st'] == 'slain' else 'Question', say(m['ttl']))
+        L = [head, '', say(m['why']), ''] + fenced(m.get('ev'))
         talk = argument(st, m, public=True)
         if talk:
             L += ['<details><summary>How we got there</summary>', ''] + talk + ['', '</details>', '']
@@ -174,7 +213,7 @@ def review(st, picks=None, note='', event='COMMENT'):
         else:
             body += [where(m), ''] + write(m)
     if g['fled']:
-        body += ['## Checked and cleared', ''] + cleared(g['fled']) + ['']
+        body += ['## Checked and cleared', ''] + cleared(g['fled'], lambda t: outside(st, t)) + ['']
     body += coverage(st) + ['Reviewed at `%s` in The Delve, with SnarkGirl.' % st['pr'].get('sha')]
     return {'commit_id': st['pr'].get('head'), 'event': event,
             'body': '\n'.join(body), 'comments': comments}

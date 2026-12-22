@@ -196,7 +196,7 @@ python dm.py propose 10 ranger "Open it in dark mode and read the status line. U
 
 **Any teammate can call for a test**, on their own finding or anyone's, in the scatter or the huddle. Tell them so in every brief: when a quick test would settle something, it beats another opinion. It counts as an answer in the huddle. The player gets a button, and only the player's click runs it.
 
-Takes are free. Ask for refutations first: agreeing is easy and worth less. Then resolve what they said: a refutation that holds makes it `flee`, new evidence is a `hit` once you have checked it yourself, a connection may be a new monster. Two teammates citing the same line is one piece of evidence, not two.
+Takes are free. Ask for refutations first: agreeing is easy and worth less. Then resolve what they said: a refutation that holds makes it `flee`, new evidence is a `hit` once you have checked it yourself, a connection may be a new monster. Two teammates citing the same line is one piece of evidence, not two. **If an answer shows the finding is right but its card is wrong in any part, fix the card now** with [`amend`](#the-card-is-what-gets-posted).
 
 **The board refuses `hand-back` while a scatter finding has no take from anyone else.** That is the whole safeguard, so never write a take a teammate did not give. If nothing new was found, or the party is one teammate, skip the huddle.
 
@@ -285,7 +285,9 @@ python dm.py tested 6 real --how "Asked on step A, moved to step B: the line sai
 
 `real` corners it on the spot. `false` makes it flee. `unclear` changes nothing, and is the honest answer when the setup was not right. **Prove the test can fail:** before you call something `false`, show it catches the bug when the bug is there, or say that you could not. A test that could never fail proves nothing. For the code as it was before the PR, use a fresh `lab.py open --at <commit>` rather than resetting the lab: git may try to enter submodules that were never checked out there.
 
-**If nobody here can run it**, `dm.py park 6 --why "..."`. A parked test stays on the card, does not hold up the turn, and still takes a result. Never settle a test any other way.
+**If nobody here can run it**, `dm.py park 6 --why "..."`. A parked test stays on the card, does not hold up the turn, and still takes a result. Never settle a test any other way. A result that comes in late can still be recorded, as long as the Hand asked for that test.
+
+**Read the card again after every result.** A test often proves something slightly different from what the card says. If it did, `amend` the card.
 
 **What it needs, ask for on the board.** If it takes a VPN, a sign-in, a running container or a device, check first, then ask: `--offer "I'm connected, go" --offer "Skip this test"`. Never ask for a password or token; the player signs in themselves. When you learn something about a repo, write it down so nobody is asked twice, on this machine:
 
@@ -313,6 +315,23 @@ Every finding is a monster. **HP is evidence still needed**, not severity.
 ### Flee is free, and that is the point
 
 A monster that flees is rendered neutral — greyed, labelled *"fled · no loss"*, drops nothing, costs nothing. **Proving something is not a bug is free.** Every review tool punishes that with a "false positive" statistic; this one says *the room was empty, move on*. Across two real PRs, five monsters fled and nobody's reputation took a scratch — including one the Delver killed after finding it himself.
+
+### The card is what gets posted
+
+The review is written from each card's `ttl` and `why`, so they must say what the party **concluded**, not what somebody first thought. When a take, a test or a withdrawn hit changes any part of the claim:
+
+```bash
+python dm.py amend 5 --ttl "The first retry fails" --why "..." --because "The test showed a second try works"
+python dm.py amend 5 --because "Checked the retry: it is never reached"    # disputed, and right as written
+```
+
+The first version stays in the player's own file and out of the review, together with what was said about it. `show` lists every card that was argued against and not changed since, and Finish warns the player about them. Clear that list before you suggest finishing.
+
+**Write `ttl` and `why` for the PR author**, who has never seen the board: no monster names, no teammates, no "the only path on the board". The board refuses the names. The rest is up to you. The reason you give `flee` is posted too, under "Checked and cleared", so write that one for the author as well.
+
+### Names, never numbers
+
+The ids in `dm.py show`, like `[id 4]`, are for your commands. The player sees only names, and `#4` looks like a GitHub issue. In `say`, write `[[m:4|Premature Decanter]]`, which becomes a colored link, and add a few plain words about the bug. On buttons and everywhere else, write just the name. `say` refuses a monster's number; for a real issue or PR, write `PR #4` or `issue #4`.
 
 ### Cornered ≠ slain: the call
 
@@ -462,12 +481,15 @@ A delve is over when the user says so. When nothing is standing and every room h
 
 What goes in the review:
 
-- **Slain** → a finding. **Cornered** → a question, because not everyone signed.
-- **Still standing** → left out unless the user ticks it, and then it is a question.
+- **Slain** → a finding, ticked for them.
+- **Cornered or still standing** → left out unless the user ticks it, and then it is a question, because not everyone signed.
+- **Argued against and never amended** → marked with a warning, and `finish --post` from chat refuses it.
 - **Fled** → listed as checked and cleared. *"We looked and it's fine"* is worth as much to an author as a defect.
 - **Banished** → never posted. It is only in the user's own file.
 - A finding on a changed line becomes an inline comment there. Anything else goes in the body.
 - Files nobody entered are named as **unexplored**. A room counts as entered when it was rolled for, raised on, reported from (`say --room`) or holds a monster.
+
+**Finish is the only way to post a review.** If its text is wrong, fix the cards with `amend`. Never write a second review or offer your own post button for one: the player ends up with two ways to finish and no idea which is right.
 
 At-signs are stripped from everything, so posting never pings anyone. If GitHub refuses (it will not let you approve your own PR), the reason is shown and the delve stays open. The same commit cannot be posted twice.
 
