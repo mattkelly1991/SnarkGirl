@@ -28,7 +28,10 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py play engage 4 --text "..."  # only while the Hand has Auto on
     python dm.py rest "..."                 # hand the seat back
     python dm.py hand-back
-    python dm.py show
+    python dm.py show                      # --monster 4 numbers its exchanges
+    python dm.py retract 4 2 --why "..."   # exchange 2 did not hold up; give the HP back
+    python dm.py park 4 --why "..."        # a test nobody here can run
+    python dm.py take-over                 # from a called-back SnarkGirl
 
 Starting, resuming, finishing and removing delves is delve.py's job.
 """
@@ -37,6 +40,8 @@ import argparse, json, os, shutil, sys, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board as B
 import delve
+import jobs
+import keeper
 
 
 def blob(v):
@@ -104,8 +109,19 @@ def who(st):
                     print('  THE HAND ASKED THEM: %s\n' % x['text'])
 
 
-def show(st):
+def exchanges(st, mid):
+    """One monster's argument so far, numbered for `retract`."""
+    m = B.need_monster(st, mid)
+    print('#%s %s  %s/%s' % (m['id'], m['name'], m['hp'], m['max']))
+    for i, b in enumerate(st['bouts'].get(str(m['id']), []), 1):
+        print('  %d. %s, %s HP%s: %s' % (i, b['by'], b.get('took', b.get('dmg')),
+                                         ', WITHDRAWN' if b.get('withdrawn') else '', b['claim'][:300]))
+
+
+def show(st, sid):
     up = B.live_monsters(st)
+    if keeper.running(sid) and not keeper.ME:
+        print('A CALLED-BACK SNARKGIRL HAS THE TABLE since %s. Wait for her, or `dm.py take-over`.' % keeper.since(sid))
     print('PR #%s %s' % (st['pr'].get('number'), st['pr'].get('title')))
     if st['stage'] == 'tavern':
         print('in the tavern. ' + ('waiting for the Hand to pick a party.' if st['quest']
@@ -128,8 +144,15 @@ def show(st):
         print('  #%-4s %-30s %s/%s %s%s%s' % (
             m['id'], m['name'][:30], m['hp'], m['max'], mark, eng,
             (' signed:' + ','.join(sgn)) if sgn else ''))
-    for o in st['open']:
+    for o in B.pressing(st):
         print('  !! #%d %s is waiting on you: %s' % (o['id'], o['kind'], o['text'][:80]))
+    for o in st['open']:
+        if o.get('parked'):
+            print('  !! the test of #%s is parked: %s' % (o['monster'], o['parked'][:100]))
+    for r in jobs.busy(sid):
+        print('  .. %s' % jobs.describe(r))
+    for r in jobs.unposted(st, sid):
+        print('  !! NOT ON THE BOARD YET, %s' % jobs.describe(r))
     for x in st['mail']:
         print('  !! %s owes the Hand an answer to: %s' % (x['to'], x['text'][:80]))
     for m in B.unheard(st):
@@ -225,7 +248,28 @@ def do_tested(st, a):
     return 'recorded.'
 
 
+def guard(sid, a):
+    """One SnarkGirl at a time. A teammate's own progress line is always welcome."""
+    if keeper.ME or (a.cmd == 'progress' and a.who != 'sg') or not keeper.running(sid):
+        return
+    raise B.Refused('SnarkGirl was called back at %s and has the table. Wait until she is done '
+                    '(`show` says so), or `dm.py take-over`.' % keeper.since(sid))
+
+
+def move(sid, a):
+    guard(sid, a)
+    with B.transaction(delve.board_path(sid)) as st:
+        if st['status'] != 'open':
+            raise B.Refused('%s is finished. `delve.py resume %s --reopen` to keep playing.' % (sid, sid))
+        a.sid = sid
+        if a.cmd != 'progress' or a.who == 'sg':
+            st['hands']['keeper' if keeper.ME else 'terminal'] = time.time()
+        return MOVES[a.cmd](st, a)
+
+
 MOVES = {
+    'park': lambda st, a: B.park(st, a.monster, a.why) or 'parked. It no longer holds up the turn.',
+    'retract': lambda st, a: B.retract(st, a.monster, a.exchange, a.why) and 'withdrawn.',
     'tested': do_tested,
     'howto': do_howto,
     'propose': do_propose,
@@ -310,7 +354,13 @@ def parser():
     d = sub.add_parser('do', help='make several moves from a JSON file: a list of argument lists')
     d.add_argument('json')
     sub.add_parser('hand-back', help='give the turn back to the Hand')
-    sub.add_parser('show', help='print the board')
+    sh = sub.add_parser('show', help='print the board')
+    sh.add_argument('--monster', help='just this one, with its exchanges numbered')
+    sub.add_parser('take-over', help='stop the called-back SnarkGirl and take the table')
+    pk = sub.add_parser('park', help='a test nobody here can run: keep it, without holding up the turn')
+    pk.add_argument('monster'); pk.add_argument('--why', required=True)
+    rt = sub.add_parser('retract', help='withdraw an exchange that did not hold up, and give the HP back')
+    rt.add_argument('monster'); rt.add_argument('exchange', type=int); rt.add_argument('--why', required=True)
     return ap
 
 
@@ -323,7 +373,15 @@ def main():
         if a.cmd == 'wake':
             return wake(sid, a.once)
         if a.cmd == 'show':
-            return show(B.load(delve.board_path(sid)))
+            st = B.load(delve.board_path(sid))
+            return exchanges(st, a.monster) if a.monster else show(st, sid)
+        if a.cmd == 'take-over':
+            if keeper.ME:
+                raise B.Refused('You already have it.')
+            if not keeper.running(sid):
+                return print('nobody else has the table.')
+            keeper.dismiss(sid)
+            return print('the table is yours. Run `show` before you do anything.')
         if a.cmd == 'do':
             for n, argv in enumerate(blob(a.json), 1):
                 m = parser().parse_args(
@@ -331,22 +389,14 @@ def main():
                 if m.cmd not in MOVES:
                     raise B.Refused('Move %d: `do` only makes moves on the board, not "%s".' % (n, m.cmd))
                 try:
-                    with B.transaction(delve.board_path(sid)) as st:
-                        if st['status'] != 'open':
-                            raise B.Refused('This delve is finished.')
-                        m.sid = sid
-                        done = MOVES[m.cmd](st, m)
+                    done = move(sid, m)
                 except B.Refused as e:
                     raise B.Refused('Move %d (%s) and everything after it was not made. %s' % (n, m.cmd, e))
                 print(done)
             return
         if a.cmd == 'who':
             return who(B.load(delve.board_path(sid)))
-        with B.transaction(delve.board_path(sid)) as st:
-            if st['status'] != 'open':
-                raise B.Refused('%s is finished. `delve.py resume %s --reopen` to keep playing.' % (sid, sid))
-            a.sid = sid
-            done = MOVES[a.cmd](st, a)
+        done = move(sid, a)
     except B.Refused as e:
         sys.exit('REFUSED: %s' % e)
     print(done)

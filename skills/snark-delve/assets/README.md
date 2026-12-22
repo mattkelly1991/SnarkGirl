@@ -8,6 +8,7 @@ party.py        the seven classes, who suits a PR, and how big a place it is
 table.py        one server for every delve; its docstring lists the endpoints
 dm.py           SnarkGirl's moves, through the same rules
 crew.py         sends teammates out with a fixed read-only pass
+jobs.py         tests, teammates and a called-back SnarkGirl, run so no terminal owns them
 lab.py          a throwaway copy to test in, and what this machine can test with
 keeper.py       calls SnarkGirl back when nobody is at the table
 ending.py       the board as a markdown file, and as a GitHub review
@@ -23,6 +24,7 @@ Nothing is copied per session. Each delve is a folder in `~/.snarkgirl/delves`:
 <owner>-<repo>-<pr>/board.json     the ONE source of truth
 <owner>-<repo>-<pr>/terrain.txt    the briefing the DM started from
 <owner>-<repo>-<pr>/.wake-cursor   the last action SnarkGirl has seen
+<owner>-<repo>-<pr>/jobs/          one record and one output file per job
 <owner>-<repo>-<pr>/shots/         screenshots from tests
 setup/<owner>-<repo>.json          what a repo needs to run; never secrets
 reviews/<delve>-<sha>.md           saved reviews; these outlive the delve

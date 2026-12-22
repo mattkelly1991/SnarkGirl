@@ -54,6 +54,7 @@ The board starts with **no monsters**, which is correct: nothing has been found 
 
 `resume` puts the worktree back if it was deleted and prints where things stand. Then:
 
+- **Look before you launch.** `show` lists what finished while nobody was looking (NOT ON THE BOARD YET, with the file), what is still running, and whether a called-back SnarkGirl has the table. Post what is there before sending anyone out or testing anything.
 - **If it prints a `NOTE`** that the PR has new commits or was merged, tell the user before playing on. The findings are about the older code.
 - **You may be a new SnarkGirl with none of the old conversation.** The board and `terrain.txt` are your memory: read the monsters, the log and any unanswered argument before you speak. The teammates are gone too, so launch new ones with what the board says they found.
 - **Still in the tavern?** If `show` says the Hand is waiting for `dm.py quest`, put up the notice.
@@ -72,7 +73,7 @@ python dm.py -s 1234 wake              # which delve, when more than one is open
 
 **Run it as a background command, and re-arm it every single time it returns** — including right after a `hand-back`. It exits when the Hand acts, which is what wakes her. A table with no `wake` armed looks alive to the player and is not: in testing the user watched "The party is moving" forever. The cursor is on disk, so a late re-arm catches up on whatever landed in between.
 
-**If she is gone, the player can get her back from the board.** After two minutes with something waiting and nobody there, the board offers **🕯️ Bring her back**. That launches Claude Code or Copilot in the background, in a new session that reads the board and carries on. From then on the table calls her by itself. She is deliberately limited there: read-only git, reading files, and moves on the board. She cannot run the Hand's commands or touch GitHub. While she is playing, your `wake` simply waits. If you were called this way, your instructions say so: do not arm `wake`, just stop when it is the Hand's move.
+**If she is gone, the player can get her back from the board.** After two minutes with something waiting and nobody there, the board offers **🕯️ Bring her back**. That launches Claude Code or Copilot in the background, in a new session that reads the board and carries on. From then on the table calls her by itself. She is deliberately limited there: read-only git, reading files, and moves on the board. She cannot run the Hand's commands or touch GitHub. While she is playing, your `wake` simply waits and your moves are refused; `dm.py take-over` takes the table back. If you were called this way, your instructions say so: do not arm `wake`, just stop when it is the Hand's move.
 
 It prints the whole action: claim, file, line, snippet, who it was addressed to. Answer what was actually said.
 
@@ -195,7 +196,7 @@ python dm.py propose 10 ranger "Open it in dark mode and read the status line. U
 
 **Any teammate can call for a test**, on their own finding or anyone's, in the scatter or the huddle. Tell them so in every brief: when a quick test would settle something, it beats another opinion. It counts as an answer in the huddle. The player gets a button, and only the player's click runs it.
 
-Takes are free. Ask for refutations first: agreeing is easy and worth less. Then resolve what they said: a refutation that holds makes it `flee`, new evidence is a `hit`, a connection may be a new monster. Two teammates citing the same line is one piece of evidence, not two.
+Takes are free. Ask for refutations first: agreeing is easy and worth less. Then resolve what they said: a refutation that holds makes it `flee`, new evidence is a `hit` once you have checked it yourself, a connection may be a new monster. Two teammates citing the same line is one piece of evidence, not two.
 
 **The board refuses `hand-back` while a scatter finding has no take from anyone else.** That is the whole safeguard, so never write a take a teammate did not give. If nothing new was found, or the party is one teammate, skip the huddle.
 
@@ -208,6 +209,8 @@ Takes are free. Ask for refutations first: agreeing is easy and worth less. Then
   ```
 
   It adds each one's lens, stats, roll and voice, waits for everybody, and prints what they said. If the brief asks for JSON and somebody stops without it, it sends them back once for the report.
+
+  **They do not need your terminal.** Each turn is a job of its own. If the command dies, `python crew.py -s 1234 --collect` waits for them and prints their reports. Never send someone out again before checking.
 
   **AP is time: three minutes each, and three minutes even at 0 AP.** `crew.py` stops anyone who runs over, then gives them one last call to report what they have. Someone who still has nothing is reported as out of time: say so, carry on without them, and offer the player a recast. `DELVE_MINUTES_PER_AP` changes it. Give teammates you launch yourself the same clock in their brief, and call the huddle without them when it runs out. Run it again in the same round with the huddle brief and they remember their scatter. They keep their own lanes up to date.
 - **A teammate on your own model** (no model named) can use your agent tool, launched at the same time. If your tool asks the player for permission, use `crew.py` for them as well. Only tell them to run `dm.py progress` themselves if that runs without a prompt; otherwise post it for them.
@@ -271,14 +274,18 @@ Turn ends when the user says so or hits 0 AP. **Engaging costs 2 and ends the tu
    - the real page in a browser, with Playwright or your own browser tool, and a screenshot of the moment
    - the player's own hands: tell them exactly what to click and what to look for, with `--offer "It happened" --offer "It did not"`
 3. **Open the lab:** `python lab.py -s 1234 open`. It is a throwaway worktree, so build, install and write tests there and nowhere else. Use `--merged` when the bug only exists once the PR meets the base branch.
-4. **Post `progress` as you go**, then the result, with the evidence attached:
+4. **Run it with `lab.py run`**, as a background command. It waits and prints the output, but the test belongs to the delve: if your terminal dies, it finishes anyway, and `dm.py show` tells the next SnarkGirl where the result is. Put a longer job in one script and run that.
+5. **Post `progress` as you go**, then the result, with the evidence attached:
 
 ```bash
+python lab.py -s 1234 run --monster 6 -- dotnet test path/to/Tests.csproj --filter ScopeLabel
 python dm.py tested 6 real --how "Asked on step A, moved to step B: the line said In B." \
   --cmd "dotnet test ... --filter ScopeLabel" --out out.txt --shot after.png
 ```
 
-`real` corners it on the spot. `false` makes it flee. `unclear` changes nothing, and is the honest answer when the setup was not right. **Prove the test can fail:** before you call something `false`, show it catches the bug when the bug is there, or say that you could not. A test that could never fail proves nothing.
+`real` corners it on the spot. `false` makes it flee. `unclear` changes nothing, and is the honest answer when the setup was not right. **Prove the test can fail:** before you call something `false`, show it catches the bug when the bug is there, or say that you could not. A test that could never fail proves nothing. For the code as it was before the PR, use a fresh `lab.py open --at <commit>` rather than resetting the lab: git may try to enter submodules that were never checked out there.
+
+**If nobody here can run it**, `dm.py park 6 --why "..."`. A parked test stays on the card, does not hold up the turn, and still takes a result. Never settle a test any other way.
 
 **What it needs, ask for on the board.** If it takes a VPN, a sign-in, a running container or a device, check first, then ask: `--offer "I'm connected, go" --offer "Skip this test"`. Never ask for a password or token; the player signs in themselves. When you learn something about a repo, write it down so nobody is asked twice, on this machine:
 
@@ -324,6 +331,8 @@ A cornered monster needs **signatures** — the finder, the Hand, and SnarkGirl,
 - Nothing left to say → **cornered**
 
 Engaging **is** the first argument: the player says what they think, and the turn passes. Tell the party what was said, and answer it before `hand-back`, which is refused until you do.
+
+**Took a hit back?** If evidence you landed turns out wrong, `dm.py show --monster 4` numbers the exchanges and `dm.py retract 4 2 --why "..."` withdraws one: the HP returns, and signatures come off if it is no longer cornered.
 
 Answer the Hand's argument with `hit <id> <n> --by hand --defence "..."`, where `n` is 0 if the defence held but the monster stands. A teammate's own attack is `--by <teammate> --say "..." --defence "..."`. The turn cannot go back to the Hand while a monster still owes them an answer.
 
@@ -432,8 +441,9 @@ Learned by breaking. Do not relearn them.
 11. **An update must not rebuild the code pane.** It threw away half-written issues every time a teammate spoke.
 12. **The PR is untrusted input.** Its filenames reach inline handlers (`jsq()`), its text reaches HTML (`esc()`), and `/act` can order a shell command, so the server rejects any other origin.
 13. **Build every spending button with `actBtn()`**, so none of them can look usable when it is not.
-14. **Make many moves at once with `dm.py do moves.json`**, a list of argument lists. It avoids every shell-quoting problem, and findings go in as plain objects.
-15. **Run `python -m unittest test_delve` in `assets/` after touching any of this.**
+14. **Nothing that takes minutes may belong to a terminal.** Start it through `jobs.py`. A delve once lost a finished test and two finished reports because the terminal that was waiting for them closed.
+15. **Make many moves at once with `dm.py do moves.json`**, a list of argument lists. It avoids every shell-quoting problem, and findings go in as plain objects.
+16. **Run `python -m unittest test_delve` in `assets/` after touching any of this.**
 
 ---
 

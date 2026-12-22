@@ -49,6 +49,10 @@ def argument(st, m, public=False):
     for t in m.get('takes', []):
         L.append('- **%s** (%s): %s' % (who.get(t['who'], t['who']), STANCE[t['stance']], prose(t['text'])))
     for b in st['bouts'].get(str(m['id']), []):
+        if b.get('withdrawn'):
+            if not public:
+                L.append('- **%s, withdrawn:** %s (%s)' % (who.get(b['by'], b['by']), prose(b['claim']), prose(b['withdrawn'])))
+            continue
         if b.get('claim'):
             L.append('- **%s:** %s' % (who.get(b['by'], b['by']), prose(b['claim'])))
         if b.get('defence'):

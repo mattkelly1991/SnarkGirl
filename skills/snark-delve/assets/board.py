@@ -55,7 +55,9 @@ class Refused(Exception):
 
 def blank(pr=None):
     return {
-        'version': 0, 'status': 'open', 'keeper': False, 'auto': None, 'ending': None, 'stage': 'delve',
+        'version': 0, 'status': 'open', 'keeper': False, 'auto': None,
+        'hands': {},                       # who last made a move from outside the browser, and when
+        'ending': None, 'stage': 'delve',
         'quest': None, 'tavern': None, 'place': None, 'round': 1, 'turn': 'hand', 'phase': None,
         'pr': pr or {}, 'rooms': [], 'files': {}, 'party': [], 'monsters': [],
         'items': {}, 'eng': {}, 'bouts': {}, 'verdicts': {}, 'sign': {},
@@ -558,6 +560,23 @@ def tested(st, mid, verdict, how, cmd='', out='', shots=()):
     return st
 
 
+def park(st, mid, why):
+    """Nobody here can run it. It waits, in plain sight, without holding up the turn."""
+    m = need_monster(st, mid)
+    o = testing(st, m)
+    if not o:
+        raise Refused('Nobody asked for %s to be tested.' % m['name'])
+    if not str(why or '').strip():
+        raise Refused('Say what it is waiting for.')
+    o['parked'] = why
+    note(st, 'sg', 'The test of %s has to wait: %s' % (m['name'], why), icon='\U0001F9EA', monster=m['id'])
+
+
+def pressing(st):
+    """What is open and can be dealt with now. A parked test is neither forgotten nor in the way."""
+    return [o for o in st['open'] if not o.get('parked')]
+
+
 def settle(st, re=None):
     """SnarkGirl answered. With one thing open it is that one; with several she says which."""
     if re is None:
@@ -566,6 +585,8 @@ def settle(st, re=None):
             st['open'].remove(quick[0])
     elif not any(o['id'] == re for o in st['open']):
         raise Refused('Nothing with the id %s is waiting on you.' % re)
+    elif any(o['id'] == re and o['kind'] == 'test' for o in st['open']):
+        raise Refused('A test ends with its result: `tested`. If nobody here can run it, `park` it.')
     else:
         st['open'] = [o for o in st['open'] if o['id'] != re]
     for s in st['progress']:
@@ -665,9 +686,9 @@ def hand_back(st):
     if owed:
         raise Refused('%s still owes the Hand an answer. Answer it first.'
                       % ', '.join(m['name'] for m in owed))
-    if st['open']:
+    if pressing(st):
         raise Refused('Still waiting on you: %s.' % '; '.join(
-            '#%d %s "%s"' % (o['id'], o['kind'], o['text'][:50]) for o in st['open']))
+            '#%d %s "%s"' % (o['id'], o['kind'], o['text'][:50]) for o in pressing(st)))
     if st['mail']:
         raise Refused('The Hand is waiting for an answer from: %s.' % '; '.join(
             '%s, to "%s"' % (member(st, x['to'])['n'], x['text'][:60]) for x in st['mail']))
@@ -745,16 +766,46 @@ def damage(st, mid, n, by, text=None, defence=None):
     if open_bout and not defence:
         raise Refused('The Hand made an argument. %s has to answer it.' % m['name'])
 
-    m['hp'] = max(0, m['hp'] - n)
+    took, m['hp'] = min(n, m['hp']), max(0, m['hp'] - n)
     if m['hp'] < m['max']:
         m['st'] = 'wounded'
     if open_bout:
-        open_bout.update(defence=defence, dmg=n)
-    elif text or defence:
-        bouts.append({'claim': text or '', 'defence': defence or '', 'dmg': n, 'by': by})
+        open_bout.update(defence=defence, dmg=n, took=took)
+    elif text or defence or n:
+        bouts.append({'claim': text or 'Hit for %d.' % n, 'defence': defence or '', 'dmg': n, 'took': took, 'by': by})
     if text or n:
         note(st, by, text or 'Hit %s for %d.' % (m['name'], n), monster=m['id'],
              dmg=n, **({'beat': 'hit'} if n else {}))
+    return st
+
+
+def retract(st, mid, n, why):
+    """Exchange n did not hold up. The monster gets back exactly what it lost to it."""
+    m = need_monster(st, mid)
+    bouts = st['bouts'].get(str(m['id']), [])
+    if not 1 <= int(n) <= len(bouts):
+        raise Refused('%s has %d exchanges. `show --monster %s` numbers them.' % (m['name'], len(bouts), m['id']))
+    b = bouts[int(n) - 1]
+    if b.get('withdrawn'):
+        raise Refused('That one is already withdrawn.')
+    if b.get('defence') is None:
+        raise Refused('That argument is still waiting for an answer.')
+    if not alive(m):
+        raise Refused('%s is off the board.' % m['name'])
+    if not str(why or '').strip():
+        raise Refused('Say what was wrong with it.')
+    b['withdrawn'] = why
+    back = 0 if any(t['verdict'] == 'real' for t in m.get('tests', [])) else b.get('took', b.get('dmg') or 0)
+    was = cornered(m)
+    m['hp'] = min(m['max'], m['hp'] + back)
+    if m['hp'] == m['max']:
+        m['st'] = 'lurking'
+    text = 'Withdrawn: %s. %s' % (b['claim'][:120] or 'an exchange', why)
+    if back:
+        text += ' %s gets %d HP back.' % (m['name'], back)
+    if was and not cornered(m) and st['sign'].pop(str(m['id']), None):
+        text += ' The signatures are off too: they were for a cornered monster.'
+    note(st, 'sg', text, icon='\u21a9\ufe0f', monster=m['id'])
     return st
 
 

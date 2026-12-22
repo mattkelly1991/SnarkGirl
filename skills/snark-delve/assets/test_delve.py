@@ -13,6 +13,7 @@ import cave
 import crew
 import delve
 import ending
+import jobs
 import lab
 import keeper
 import party as P
@@ -349,6 +350,34 @@ class Testing(unittest.TestCase):
         B.tested(st, 2, 'real', 'boom', out='x')
         self.assertNotIn('wants', m)
 
+    def test_a_parked_test_waits_without_blocking(self):
+        st = self.asked()
+        self.refused('`park` it', B.settle, st, 1)
+        B.park(st, 1, 'needs a terminal')
+        B.hand_back(st)
+        self.assertEqual(len(st['open']), 1)
+        B.tested(st, 1, 'real', 'boom', out='x')
+        self.assertEqual((st['open'], st['monsters'][0]['hp']), ([], 0))
+
+    def test_withdrawn_evidence_gives_back_exactly_what_it_took(self):
+        st = table(hp=3)
+        B.damage(st, 1, 2, 'ranger', 'expired uploads')
+        B.damage(st, 1, 5, 'oracle', 'and this')                      # only 1 HP was left to take
+        B.sign(st, 1, 'sg')
+        self.refused('2 exchanges', B.retract, st, 1, 3, 'x')
+        B.retract(st, 1, 2, 'it does not hold')
+        self.assertEqual((st['monsters'][0]['hp'], st['sign'].get('1')), (1, None))
+        self.refused('already withdrawn', B.retract, st, 1, 2, 'again')
+        B.retract(st, 1, 1, 'nor this')
+        self.assertEqual((st['monsters'][0]['hp'], st['monsters'][0]['st']), (3, 'lurking'))
+        self.assertIn('withdrawn:** expired uploads (nor this)', ending.report(st))
+        self.assertNotIn('expired uploads', json.dumps(ending.review(st, picks=[1])))
+        st = self.asked()
+        B.damage(st, 1, 1, 'ranger', 'weak')
+        B.tested(st, 1, 'real', 'boom', out='x')
+        B.retract(st, 1, 1, 'wrong reason')
+        self.assertEqual(st['monsters'][0]['hp'], 0, 'the test still proved it')
+
     def test_what_happened_outranks_the_argument(self):
         st = self.asked(hand=1)
         B.tested(st, 1, 'real', 'the page went blank', out='TypeError')
@@ -608,6 +637,44 @@ class Sessions(Home):
         self.assertEqual(len(git(self.clone, 'worktree', 'list').split('\n')), 1)
         self.assertEqual(git(self.clone, 'status', '--short', '--branch').split('...')[0], before.split('...')[0])
 
+    def test_the_lab_runs_tests_at_any_commit_and_never_enters_submodules(self):
+        git(self.clone, 'config', 'submodule.recurse', 'true')
+        sub_ = os.path.join(self.dir, 'sub')
+        os.makedirs(sub_)
+        git(sub_, 'init', '-q', '-b', 'main')
+        self.write(sub_, 'x\n')
+        origin = os.path.join(self.dir, 'origin')
+        git(origin, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub_, 'dep')
+        git(origin, 'commit', '-q', '-m', 'sub')
+        self.write(origin, 'a third version')                          # the submodule has to be on both sides of a reset
+        self.head = git(origin, 'rev-parse', 'HEAD')
+        git(origin, 'update-ref', 'refs/pull/7/head', self.head)
+        git(self.clone, '-c', 'protocol.file.allow=always', 'pull', '-q')
+        git(self.clone, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init')
+        git(self.clone, 'reset', '-q', '--hard', 'HEAD~1')
+        git(self.clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+        with mock.patch.object(cave, 'build', lambda n, r, t: (dict(table(), pr={'number': 7, 'title': 'T', 'repo': 'me/app', 'base': 'main',
+                                                                                 'sha': self.head[:9], 'head': self.head}), 'TERRAIN')):
+            sid, _ = delve.new(7, self.clone)
+        st = B.load(delve.board_path(sid))
+        self.refused('did not ask', lab.test, st, sid, 1, ['git'])
+        with B.transaction(delve.board_path(sid)) as st:
+            do(st, 'test', monster=1)
+            B.park(st, 1, 'later')
+        self.refused('Open the lab', lab.test, st, sid, 1, ['git'])
+        self.assertIn('HEAD~1', lab.open_lab(st, at='HEAD~1'))
+        lab.open_lab(st)
+        r = jobs.wait([lab.test(st, sid, 1, ['git', 'reset', '--hard', 'HEAD~1'])])[0]
+        self.assertEqual(r['exit'], 0, jobs.output(r))
+        self.assertEqual(git(lab.path(st), 'rev-parse', 'HEAD'), git(origin, 'rev-parse', 'HEAD~1'))
+        self.assertNotIn('parked', B.load(delve.board_path(sid))['open'][0])
+        os.remove(os.path.join(lab.path(st), '.git'))
+        with open(os.path.join(lab.path(st), '.git'), 'w') as fh:      # a lab whose git is beyond saving still goes away
+            fh.write('gitdir: /nowhere')
+        lab.close_lab(st)
+        self.assertFalse(os.path.exists(lab.path(st)))
+        delve.remove(sid, force=True)
+
     def test_a_repo_remembers_what_it_needs(self):
         with self.assertRaises(B.Refused):
             lab.remember('me/app', ['VPN'])
@@ -686,7 +753,6 @@ class Keeper(Home):
         super().setUp()
         self.sid = self.put()
         self.path = delve.board_path(self.sid)
-        keeper.CALLS.clear()
         fake = os.path.join(self.dir, 'fake.py')
         with open(fake, 'w') as fh:
             fh.write("import os,subprocess,sys\n"
@@ -717,7 +783,8 @@ class Keeper(Home):
         keeper.call(self.sid)
         with self.assertRaises(B.Refused):
             keeper.call(self.sid)
-        self.assertEqual(keeper.CALLS[self.sid]['proc'].wait(20), 0, keeper.tail(self.sid))
+        r = jobs.wait([jobs.last(self.sid, 'keeper')])[0]
+        self.assertEqual((r['state'], r['exit']), ('done', 0), keeper.tail(self.sid))
         st = B.load(self.path)
         self.assertEqual(st['log'][-1]['text'], 'back & "ready" %PATH%')
         self.assertTrue(st['keeper'])
@@ -744,10 +811,37 @@ class Keeper(Home):
 
     def test_a_call_that_got_nowhere_is_not_repeated(self):
         self.age(turn='party', keeper=True)
-        keeper.CALLS[self.sid] = {'proc': mock.Mock(poll=lambda: 1, returncode=1), 'at': time.time(), 'version': 1}
+        jobs.wait([jobs.start(self.sid, 'keeper', [sys.executable, '-c', 'raise SystemExit(1)'], self.dir)])
         with mock.patch.object(keeper, 'call') as call:
             keeper.tick({})
             call.assert_not_called()
+
+    def test_only_one_snarkgirl_plays_at_a_time(self):
+        run = lambda *a, **env: subprocess.run([sys.executable, os.path.join(HERE, 'dm.py'), *a], capture_output=True,
+                                               text=True, encoding='utf-8', env=dict(os.environ, PYTHONIOENCODING='utf-8', **env))
+        r = jobs.start(self.sid, 'keeper', [sys.executable, '-c', 'import time; time.sleep(60)'], self.dir)
+        self.addCleanup(jobs.stop, r)
+        self.assertIn('has the table', run('say', 'sg', 'mine').stderr)
+        self.assertIn('HAS THE TABLE', run('show').stdout)
+        self.assertEqual(run('say', 'sg', 'hers', DELVE_KEEPER='1').returncode, 0)
+        self.assertEqual(run('progress', 'reading', '--who', 'oracle').returncode, 0, 'a teammate can always report')
+        self.assertIn('yours', run('take-over').stdout)
+        self.assertFalse(jobs.running(r))
+        self.assertEqual(run('say', 'sg', 'mine').returncode, 0)
+
+    def test_a_terminal_that_came_back_is_not_mistaken_for_an_empty_one(self):
+        jobs.wait([jobs.start(self.sid, 'keeper', [sys.executable, '-c', ''], self.dir)])
+        later = time.time() + 1
+        with mock.patch.object(keeper, 'call') as call:
+            for terminal, called in ((later, False), (0, True)):
+                self.age(turn='party', keeper=True, hands={'terminal': terminal}, actions=[{'id': 1, 'kind': 'x', 'at': later}])
+                with open(self.path, encoding='utf-8') as fh:
+                    st = json.load(fh)
+                st['at'] = time.time() - 30                 # quiet for a bit, not for long
+                with open(self.path, 'w', encoding='utf-8') as fh:
+                    json.dump(st, fh)
+                keeper.tick({})
+                self.assertEqual(call.called, called)
 
     def test_do_is_moves_only_and_stops_at_a_refusal(self):
         run = lambda moves: subprocess.run([sys.executable, os.path.join(HERE, 'dm.py'), 'do', json.dumps(moves)],
@@ -758,6 +852,87 @@ class Keeper(Home):
         r = run([['say', 'sg', 'one'], ['sign', '1', '--by', 'hand'], ['say', 'sg', 'two']])
         self.assertIn('Move 2 (sign)', r.stderr)
         self.assertEqual(B.load(self.path)['log'][-1]['text'], 'one')
+
+
+class Jobs(Home):
+    """Work that has to survive the terminal it was started from."""
+
+    def setUp(self):
+        super().setUp()
+        self.sid = self.put()
+        self.path = delve.board_path(self.sid)
+
+    def go(self, code, kind='crew', **kw):
+        return jobs.start(self.sid, kind, [sys.executable, '-c', code], self.dir, **kw)
+
+    def show(self):
+        return subprocess.run([sys.executable, os.path.join(HERE, 'dm.py'), 'show'], capture_output=True, text=True,
+                              encoding='utf-8', env=dict(os.environ, PYTHONIOENCODING='utf-8')).stdout
+
+    def test_it_finishes_after_the_process_that_started_it_is_killed(self):
+        code = ("import sys,time; sys.path.insert(0,%r); import jobs\n"
+                "jobs.wait([jobs.start(%r,'crew',[sys.executable,'-c','import time; time.sleep(4); print(\"made it\")'],%r,"
+                "who='oracle',round=1)])" % (HERE, self.sid, self.dir))
+        terminal = subprocess.Popen([sys.executable, '-c', code], start_new_session=os.name != 'nt')
+        for _ in range(100):
+            if jobs.last(self.sid, 'crew'):
+                break
+            time.sleep(0.1)
+        time.sleep(1)
+        jobs.kill_tree(terminal)                                    # the whole tree, the way a closing terminal does it
+        r = jobs.last(self.sid, 'crew')
+        self.assertTrue(jobs.running(r))
+        r = jobs.wait([r])[0]
+        self.assertEqual((r['state'], r['exit'], jobs.output(r).strip()), ('done', 0, 'made it'))
+
+    def test_every_way_it_can_end(self):
+        self.assertEqual(jobs.wait([self.go('raise SystemExit(3)')])[0]['exit'], 3)
+        self.assertEqual(jobs.wait([self.go('import time; time.sleep(60)', limit=1)])[0]['state'], 'late')
+        r = self.go('import time; time.sleep(60)')
+        jobs.stop(r)
+        self.assertEqual(jobs.wait([r])[0]['state'], 'stopped')
+        self.assertEqual(jobs.wait([jobs.start(self.sid, 'crew', ['no-such-thing-here'], self.dir)])[0]['state'], 'failed')
+        self.assertEqual(jobs.wait([self.go('import sys; print(sys.stdin.read())', stdin='h\u00e9')])[0]['state'], 'done')
+        r = self.go('')
+        r = jobs.wait([r])[0]
+        r.update(state='running', at=time.time() - 600)              # a runner that vanished without a word
+        jobs._write(r)
+        self.assertEqual(jobs.last(self.sid, 'crew')['state'], 'lost')
+
+    def test_a_finished_report_is_listed_until_it_is_posted(self):
+        jobs.wait([self.go('print("{}")', who='oracle', round=1)])
+        self.assertIn("NOT ON THE BOARD YET, oracle's report: finished", self.show())
+        with B.transaction(self.path) as st:
+            B.note(st, 'oracle', 'just chatting', re=1)
+        self.assertIn('NOT ON THE BOARD YET', self.show())
+        with B.transaction(self.path) as st:
+            B.note(st, 'oracle', 'here it is', kind='turn')
+        self.assertNotIn('NOT ON THE BOARD YET', self.show())
+
+    def test_a_finished_test_brings_her_back_until_it_is_recorded(self):
+        with B.transaction(self.path) as st:
+            do(st, 'test', monster=1)
+            B.park(st, 1, 'needs the terminal')
+            B.hand_back(st)
+        with open(os.path.join(delve.folder(self.sid), '.wake-cursor'), 'w') as fh:
+            fh.write('99')
+        self.assertFalse(keeper.waiting(B.load(self.path), self.sid))
+        jobs.wait([self.go('print("boom")', kind='test', monster=1, round=1)])
+        self.assertTrue(keeper.waiting(B.load(self.path), self.sid))
+        with B.transaction(self.path) as st:
+            B.tested(st, 1, 'real', 'boom', out='boom')
+        self.assertEqual(jobs.unposted(B.load(self.path), self.sid), [])
+
+    def test_a_running_job_is_not_a_reason_to_call_her(self):
+        r = self.go('import time; time.sleep(60)', who='oracle', round=1)
+        self.addCleanup(jobs.stop, r)
+        with B.transaction(self.path) as st:
+            st['turn'] = 'party'
+        self.assertFalse(keeper.needed(B.load(self.path), self.sid))
+        with self.assertRaises(B.Refused):
+            crew.dispatch(self.sid, ['oracle'], 'go')
+        with self.assertRaises(B.Refused):
+            delve.remove(self.sid)
 
 
 class Crew(Home):

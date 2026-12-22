@@ -256,7 +256,8 @@ function anno(){
       g.style.background=col+'22'; } }); }
 function bouts(m,col){ const h=boutsOf(m.id); if(!h.length) return '';
   return `<div class="bouts inl">`+h.map(b=>{
-    const who = b.by==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : (P()[b.by]||{ic:'👾',n:'',col:col});
+    const who = b.by==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : nameOf(b.by);
+    if(b.withdrawn) return `<div class="bt party" style="opacity:.65"><b style="color:${who.col}">${who.ic} ${who.n}</b> <s>${esc(b.claim)}</s><br>↩️ Withdrawn: ${esc(b.withdrawn)}</div>`;
     return `<div class="bt ${b.by==='hand'?'you':'party'}" ${b.claim?'':'hidden'}><b style="color:${who.col}">${who.ic} ${who.n}</b> ${esc(b.claim)}</div>
      ${b.defence===''?'':b.defence?`<div class="bt mon" style="border-color:${col}55"><b style="color:${col}">👾 ${esc(m.name)}</b> ${esc(b.defence)}
        <span class="res ${b.dmg>0?'hit':'miss'}">${b.dmg>0?'−'+b.dmg+' HP':'held'}</span></div>`
@@ -291,7 +292,7 @@ const tests = m => { const o=testOn(m);
   return (m.tests||[]).map(t=>`<div class="tst" style="--c:${TV2[t.verdict][1]}"><b>🧪 ${TV2[t.verdict][0]}</b> ${esc(t.how)}
       ${(t.shots||[]).length?`<div class="shots">${t.shots.map(f=>`<a href="shots/${esc(f)}" target="_blank"><img src="shots/${esc(f)}" alt="Screenshot from the test"></a>`).join('')}</div>`:''}
       ${t.cmd||t.out?`<details onclick="event.stopPropagation()"><summary>What was run</summary><pre>${esc([t.cmd&&'> '+t.cmd,t.out].filter(Boolean).join('\n\n'))}</pre></details>`:''}</div>`).join('')
-    +(o?`<div class="judging" role="status">${ring('🧪')}<div><b>${esc(sgDoing()||'Setting up the test')}</b> ${clock(o.at)}</div></div>`:''); };
+    +(o&&o.parked?`<div class="tst" style="--c:#e8b44a"><b>🧪 Waiting for the SnarkGirl in your terminal.</b> ${esc(o.parked)}</div>`:o?`<div class="judging" role="status">${ring('🧪')}<div><b>${esc(sgDoing()||'Setting up the test')}</b> ${clock(o.at)}</div></div>`:''); };
 function openTest(id){ const m=mon(id); document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:#12302a;border-color:#2f6a56">🧪</div>
     <div><div class="nm" style="color:#7ddb8f">Test it for real</div><div class="tg3">${esc(m.name)} · 1 AP</div></div></div>
@@ -330,7 +331,7 @@ function board(){
       ${m.hand?'<span class="chip" style="background:#3a2d15;color:#e8b44a">✋only you</span>':''}
       ${m.st==='slain'?`<span class="chip" style="background:#1d3326;color:#7ddb8f">💀 ${sg} signed</span>`:''}
       ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled · no loss</span>':''}
-      ${testOn(m)?`<span class="chip" style="background:#12302a;color:#7ddb8f">🧪 testing ${clock(testOn(m).at)}</span>`:(m.tests||[]).length?`<span class="chip" style="background:#12302a;color:${TV2[m.tests.at(-1).verdict][1]}">🧪 ${TV2[m.tests.at(-1).verdict][0].toLowerCase()}</span>`:''}${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
+      ${testOn(m)?`<span class="chip" style="background:#12302a;color:#7ddb8f">🧪 ${testOn(m).parked?'test parked':'testing '+clock(testOn(m).at)}</span>`:(m.tests||[]).length?`<span class="chip" style="background:#12302a;color:${TV2[m.tests.at(-1).verdict][1]}">🧪 ${TV2[m.tests.at(-1).verdict][0].toLowerCase()}</span>`:''}${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
       ${sel===m.id||cornered(m)||(S.eng||{})[String(m.id)]==='hand'&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
     + (ban.length?`<div class="banbox" onclick="this.classList.toggle('open')">
         🔥 <b>${ban.length} banished</b> — not worth fixing<span style="float:right;opacity:.6">show</span>
@@ -351,11 +352,11 @@ function renderBag(){
    who is answering. If that fails, `later` says when they will. */
 const toSG = e => (e.to||[]).some(k=>k==='all'||k==='sg');
 const sgOwes = () => { if((S.call&&S.call.stuck)||S.status!=='open') return false;
-  if((S.open||[]).length || PEND.some(e=>e.pending&&toSG(e))) return true;
+  if((S.open||[]).some(o=>!o.parked) || PEND.some(e=>e.pending&&toSG(e))) return true;
   const L=S.log||[], i=L.findLastIndex(e=>e.who==='hand'&&e.msg&&toSG(e));
   return i>=0 && !L.slice(i+1).some(e=>e.who==='sg'); };
 const testAsk = e => { const m=mon(e.test); if(!m) return '';
-  if(testOn(m)) return `<div class="offers"><span>🧪 testing now</span></div>`;
+  if(testOn(m)) return `<div class="offers"><span>🧪 ${testOn(m).parked?'waiting for your terminal':'testing now'}</span></div>`;
   if(!alive(m)||!(m.wants||[]).length) return '';
   return `<div class="offers">${actBtn('🧪 Test it',1,`openTest(${m.id})`)}</div>`; };
 const later = e => (S.mail||[]).filter(x=>x.id===e.msg&&!(S.typing||[]).includes(x.to)).map(x=>{ const p=nameOf(x.to);

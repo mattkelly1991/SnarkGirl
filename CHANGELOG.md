@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.25.1] - 2026-12-22
+
+### Fixed
+
+- **The Delve no longer loses work when a terminal closes.** Tests and
+  teammates' turns now run on their own, and `dm.py show` lists anything that
+  finished without reaching the board. Before, a finished test and two finished
+  reports could be thrown away and done again.
+- A SnarkGirl called back from the board posts those results instead of sending
+  everyone out again, and parks a test she cannot run instead of dropping it. She
+  also says hello first, instead of reading in silence for minutes.
+- Only one SnarkGirl can play at a time. The one in the terminal is told who has
+  the table, and can take it back.
+- Lab git commands no longer break in clones with `submodule.recurse=true`.
+
+### Added
+
+- `dm.py retract` withdraws evidence that did not hold up and gives the HP back.
+- `lab.py open --at <commit>` tests the code as it was at another commit.
+
 ## [1.25.0] - 2026-12-22
 
 A PR review you play. Built and tested by reviewing real PRs with it, the last of which

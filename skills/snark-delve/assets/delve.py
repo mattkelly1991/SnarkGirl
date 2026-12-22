@@ -74,13 +74,15 @@ def summaries():
 
 # ---------------------------------------------------------------- git and gh
 def run(*cmd, cwd=None):
+    if cmd[0] == 'git':                # our worktrees never check submodules out, so git must not go looking for them
+        cmd = ('git', '-c', 'submodule.recurse=false', *cmd[1:])
     try:
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
                            encoding='utf-8', errors='replace')
     except OSError as e:
         raise B.Refused('Could not run %s: %s' % (cmd[0], e))
     if r.returncode:
-        raise B.Refused('%s failed: %s' % (' '.join(cmd[:4]), (r.stderr or r.stdout).strip()[-400:]))
+        raise B.Refused('%s failed: %s' % (' '.join(c for c in cmd if c not in ('-c', 'submodule.recurse=false'))[:80], (r.stderr or r.stdout).strip()[-400:]))
     return r.stdout.strip()
 
 
@@ -121,9 +123,25 @@ def new(pr, clone):
     return sid, brief
 
 
+def drop_lab(clone, lab):
+    """Only ever a throwaway copy, so it goes even if a test left its git broken. See lab.py."""
+    if os.path.isdir(lab):
+        try:
+            run('git', 'worktree', 'remove', '--force', lab, cwd=clone)
+        except B.Refused:
+            if not lab.endswith('-lab'):
+                raise
+            B._retry(lambda: shutil.rmtree(lab, onerror=_writable))
+    run('git', 'worktree', 'prune', cwd=clone)
+
+
+def _writable(fn, path, _):
+    os.chmod(path, 0o700)
+    fn(path)
+
+
 def drop_tree(clone, tree, number, force=False):
-    if os.path.isdir(tree + '-lab'):         # only ever a throwaway copy; see lab.py
-        run('git', 'worktree', 'remove', '--force', tree + '-lab', cwd=clone)
+    drop_lab(clone, tree + '-lab')
     if os.path.isdir(tree):
         run('git', 'worktree', 'remove', *(['--force'] if force else []), tree, cwd=clone)
     run('git', 'worktree', 'prune', cwd=clone)
@@ -170,6 +188,12 @@ def remove(sid, force=False):
         raise B.Refused('%s is unfinished: %d standing, %d slain. Finish it first, or remove it '
                         'with --force to lose them.' % (sid, len(B.live_monsters(st)),
                         sum(1 for m in st['monsters'] if m['st'] == 'slain')))
+    import jobs
+    going = [r for r in jobs.every(sid) if r['state'] == 'running']
+    if going and not force:
+        raise B.Refused('Something is still running for %s: %s' % (sid, '; '.join(r['kind'] for r in going)))
+    for r in going:
+        jobs.stop(r)
     if os.path.isdir(pr['clone']):
         drop_tree(pr['clone'], pr['worktree'], pr['number'], force)
     B._retry(lambda: shutil.rmtree(folder(sid)))
@@ -282,7 +306,7 @@ def main():
             if news:
                 print('NOTE: ' + news)
             serve()
-            dm.show(st)
+            dm.show(st, sid)
             print('\nboard: %s/d/%s/' % (BASE, sid))
         elif a.cmd == 'finish':
             import ending

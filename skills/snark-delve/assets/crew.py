@@ -9,7 +9,12 @@ own Copilot session instead, with a pass decided up front: read files in the PR
 worktree, read-only git, and `lane`, which updates their line on the board and
 nothing else. Whatever is not on the pass is refused without asking anybody.
 
-It waits for all of them, then prints what each one said. The second brief in a
+It waits for all of them, then prints what each one said. They do not depend on it:
+each turn is a job of its own (jobs.py), so if this command dies they carry on, and
+
+    python crew.py -s 4570 --collect                       # wait for them again, and print
+
+The same goes for whoever sits down next. The second brief in a
 round continues the same sessions, so a huddle remembers the scatter.
 
 chat() is the other half: the player says something to a teammate by name and
@@ -21,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import board as B
 import delve
+import jobs
 
 READS = ['log', 'show', 'diff', 'blame', 'grep', 'status', 'merge-base', 'rev-parse']
 PER_AP = float(os.environ.get('DELVE_MINUTES_PER_AP', '3')) * 60
@@ -294,19 +300,62 @@ def send(sid, who, text, retry=True, limit=None):
     return said
 
 
+def dispatch(sid, who, text):
+    """One job per teammate, so one of them dying takes nobody else along."""
+    st = B.load(delve.board_path(sid))
+    for w in who:
+        if not B.member(st, w) or w == 'hand':
+            raise B.Refused('%s is not a teammate at this table.' % w)
+        if jobs.running(jobs.last(sid, 'crew', who=w)):
+            raise B.Refused('%s is still out. `crew.py --collect` waits for them.' % B.member(st, w)['n'])
+    out = []
+    for w in who:
+        path = os.path.join(jobs.folder(sid), 'brief-r%d-%s-%d.md' % (st['round'], w, time.time()))
+        with open(path, 'w', encoding='utf-8') as fh:          # ours, whatever happens to the original
+            fh.write(text)
+        out.append(jobs.start(sid, 'crew', [sys.executable, os.path.join(HERE, 'crew.py'), '--here', '-s', sid, path, w],
+                              HERE, env=environment(HERE), limit=allowance(B.member(st, w)) + 2 * LAST_CALL + 60,
+                              who=w, round=st['round']))
+    return out
+
+
+def collect(sid, who):
+    st = B.load(delve.board_path(sid))
+    newest = {r['who']: r for r in jobs.every(sid, 'crew') if r['round'] == st['round'] and (not who or r['who'] in who)}
+    if not newest:
+        raise B.Refused('Nobody was sent out this round.')
+    return jobs.wait(list(newest.values()))
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding='utf-8', errors='replace')
     ap = argparse.ArgumentParser()
     ap.add_argument('-s', '--session')
-    ap.add_argument('brief', help='a file: what every one of them should do')
-    ap.add_argument('who', nargs='+')
+    ap.add_argument('--collect', action='store_true', help='launch nobody: wait for whoever is out, and print their reports')
+    ap.add_argument('--here', action='store_true', help=argparse.SUPPRESS)      # the job itself: do the work in this process
+    ap.add_argument('brief', nargs='?', help='a file: what every one of them should do')
+    ap.add_argument('who', nargs='*')
     a = ap.parse_args()
     try:
-        with open(a.brief, encoding='utf-8') as fh:
-            text = fh.read()
-        for w, said in send(delve.find(a.session), a.who, text).items():
-            print('===== %s =====\n%s\n' % (w, said))
+        sid = delve.find(a.session)
+        if a.collect:
+            out = collect(sid, [w for w in [a.brief, *a.who] if w])
+        elif not a.brief or not a.who:
+            raise B.Refused('Say which brief, and who gets it.')
+        else:
+            with open(a.brief, encoding='utf-8') as fh:
+                text = fh.read()
+            if a.here:
+                for w, said in send(sid, a.who, text).items():
+                    print('===== %s =====\n%s\n' % (w, said))
+                    with B.transaction(delve.board_path(sid)) as st:
+                        B.progress(st, 'back at the table', w, 'done')      # nobody else may be here to say so
+                return
+            out = jobs.wait(dispatch(sid, a.who, text))
+        for r in out:
+            print(jobs.output(r).strip() if r['state'] == 'done' else jobs.describe(r) + '\n' + jobs.output(r)[-600:])
+            print()
     except (B.Refused, OSError) as e:
         sys.exit('REFUSED: %s' % e)
 
