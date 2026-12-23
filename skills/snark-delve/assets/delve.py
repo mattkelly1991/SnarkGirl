@@ -2,6 +2,7 @@
 
     python delve.py new 4671 --clone D:/code/app      # a PR number or its URL
     python delve.py list
+    python delve.py check                             # finished ones: did the PR move, was anything fixed
     python delve.py resume 4671                       # and print where we left off
     python delve.py resume 4671 --reopen              # keep playing a finished one
     python delve.py campaign 3280 --clone D:/repo     # the whole stack that PR is in, as one adventure
@@ -65,7 +66,7 @@ def summary(sid):
     st = B.load(board_path(sid))
     count = lambda s: sum(1 for m in st['monsters'] if m['st'] == s)
     return {'id': sid, 'pr': {k: st['pr'].get(k) for k in ('number', 'title', 'repo', 'sha')},
-            'status': st['status'], 'stage': st['stage'], 'place': st['place'], 'round': st['round'], 'turn': st['turn'],
+            'visit': (st['visit'] or {}).get('n', 1), 'status': st['status'], 'stage': st['stage'], 'place': st['place'], 'round': st['round'], 'turn': st['turn'],
             'standing': len(B.live_monsters(st)), 'slain': count('slain'), 'fled': count('fled'),
             'rooms': len(st['rooms']), 'unexplored': len(B.unexplored(st)),
             'at': st.get('at', 0), 'ending': st['ending'], 'url': '%s/d/%s/' % (BASE, sid)}
@@ -107,7 +108,11 @@ def new(pr, clone, below=None, whole=None):
     label = '%d-stack' % number if whole else str(number)       # the finale sits next to the top PR's own delve
     sid = ('%s-%s' % (repo.replace('/', '-'), label)).lower()
     if os.path.exists(board_path(sid)):
-        raise B.Refused('There is already a delve for #%d. Resume it, or remove it first.' % number)
+        old = B.load(board_path(sid))
+        if old['status'] != 'finished' or whole:
+            raise B.Refused('There is already a delve for #%d, and it is not finished. Resume it, or remove it first.' % number)
+        import visits
+        return visits.again(sid, old)
     tree = '%s-delve-%s' % (clone, label)
     if os.path.exists(tree):
         raise B.Refused('%s already exists and is not mine to reuse.' % tree)
@@ -285,6 +290,7 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     n = sub.add_parser('new'); n.add_argument('pr'); n.add_argument('--clone', default='.')
     sub.add_parser('list')
+    k = sub.add_parser('check', help='finished delves: has the PR moved since?'); k.add_argument('delve', nargs='?')
     sub.add_parser('heroes')
     c = sub.add_parser('campaign', help='a stack of PRs; shows it if there is one already')
     c.add_argument('pr', nargs='?'); c.add_argument('--clone', default='.')
@@ -338,6 +344,16 @@ def main():
             serve()
             print(brief or 'It is open already. `delve.py resume %s`' % sid)
             print('\nboard: %s/d/%s/' % (BASE, sid))
+        elif a.cmd == 'check':
+            import visits
+            for sid in [find(a.delve)] if a.delve else ids():
+                old = B.load(board_path(sid))
+                if old['status'] == 'finished' and not old['pr'].get('finale'):
+                    got = visits.look(old)
+                    print('#%s %s\n    %s%s' % (old['pr']['number'], old['pr']['title'], visits.sentence(old, got),
+                                               ' `delve.py new %s` goes back in.' % old['pr']['number'] if got and got['moved'] and got['state'] == 'OPEN' else ''))
+                elif a.delve:
+                    print('%s is not finished. %s' % (sid, moved(old) or 'Nothing new was pushed.'))
         elif a.cmd == 'list':
             print_list()
         elif a.cmd == 'heroes':
@@ -367,10 +383,10 @@ def main():
                 import chests
                 threads = chests.fetch(cave.sh, st['pr']['repo'], st['pr']['number'])
                 with B.transaction(board_path(sid)) as st:
-                    new = chests.sync(st, threads or []) if threads is not None else 0
+                    fresh = chests.sync(st, threads) if threads is not None else 0
                     chests.bring_commits(st)
-                if new:
-                    print('NOTE: %d unresolved review comment%s on the PR, now on the board as chests.' % (new, '' if new == 1 else 's'))
+                if fresh:
+                    print('NOTE: %d unresolved review comment%s on the PR, now on the board as chests.' % (fresh, '' if fresh == 1 else 's'))
             serve()
             dm.show(st, sid)
             print('\nboard: %s/d/%s/' % (BASE, sid))

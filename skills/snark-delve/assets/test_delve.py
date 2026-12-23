@@ -2,7 +2,7 @@
 
     python -m unittest test_delve        # from this directory, no dependencies
 """
-import json, os, shutil, subprocess, sys, tempfile, time, unittest
+import io, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 import urllib.error, urllib.request
 
@@ -21,6 +21,7 @@ import lab
 import keeper
 import party as P
 import plain
+import visits
 
 F = 'src/Foo.cs'
 
@@ -941,7 +942,7 @@ class Sessions(Home):
         self.pr = {'headRefOid': self.head, 'state': 'OPEN'}
         real = delve.run
         fake = lambda *c, **k: real(*c, **k) if c[0] != 'gh' else json.dumps(
-            {'nameWithOwner': 'Me/App'} if c[1] == 'repo' else self.pr)
+            {'nameWithOwner': 'Me/App'} if c[1] == 'repo' else [{'number': 7, 'title': 'T', 'headRefName': 'b7', 'baseRefName': 'main'}] if c[2] == 'list' else self.pr)
         self.sh = cave.sh
 
         def sh(cmd, cwd=None):
@@ -998,6 +999,22 @@ class Sessions(Home):
         self.assertFalse(os.path.exists(tree))
         self.assertEqual(git(self.clone, 'for-each-ref', 'refs/snarkdelve'), '')
         self.assertEqual(git(self.clone, 'status', '--short', '--branch'), branch, 'the clone is untouched')
+
+    def test_the_command_line_does_all_of_it(self):
+        """Not only the functions behind it: `new` was once shadowed by a variable, and every test still passed."""
+        def cli(*argv):
+            out = io.StringIO()
+            with mock.patch.object(sys, 'argv', ['delve.py', *argv]), mock.patch.object(delve, 'serve'),                     mock.patch.object(sys, 'stdout', out), mock.patch.object(sys, 'stderr', out):
+                out.reconfigure = lambda **k: None
+                try:
+                    delve.main()
+                except SystemExit as e:
+                    out.write(str(e))
+            return out.getvalue()
+        for argv, want in ((('new', '7', '--clone', self.clone), 'TERRAIN'), (('list',), 'me-app-7'), (('resume', '7'), 'in the tavern'), (('check', '7'), 'not finished'),
+                           (('heroes',), 'Nobody has finished'), (('finish', '7'), 'saved:'), (('check',), 'nothing pushed'), (('new', '7', '--clone', self.clone), 'already delved'),
+                           (('resume', '7', '--reopen'), 'board:'), (('campaign', '7', '--clone', self.clone), 'REFUSED'), (('next',), 'REFUSED'), (('remove', '7', '--force'), 'is gone')):
+            self.assertIn(want, cli(*argv), argv)
 
     def test_the_lab_is_thrown_away_and_touches_nothing(self):
         sid, _ = delve.new(7, self.clone)
@@ -1174,6 +1191,156 @@ class Amend(unittest.TestCase):
         B.flee(st, 1, 'sg', 'fixed upstream')
         B.tested(st, 1, 'real', 'no, it still happens', out='boom')
         self.assertTrue(B.cornered(st['monsters'][0]))
+
+
+class Visits(Sessions):
+    """Going back after the author pushed."""
+    for _n in [n for n in dir(Sessions) if n.startswith('test_')]:
+        locals()[_n] = None                                       # only the setup is wanted
+    del _n
+
+    def reviewed(self):
+        """A finished first visit, with one of everything on the board."""
+        sid, _ = delve.new(7, self.clone)
+        path = delve.board_path(sid)
+        with B.transaction(path) as st:
+            st['party'] = P.assemble([('ranger', 'm'), ('oracle', 'm')])
+            for name, kw in (('Asked', {}), ('Cleared', {}), ('Kept', {}), ('Dropped', {})):
+                B.add_monster(st, monster(name=name, ttl='%s it' % name, file='a.txt', no=2, by='ranger', **kw))
+            st['monsters'][0].update(st='slain', hp=0)
+            B.flee(st, 2, 'oracle', 'fine')
+            st['verdicts']['4'] = {'v': 'banished', 'note': 'meh'}
+            B.member(st, 'ranger')['hp'] = 1
+            st['items'] = {'t': {'n': 'Tonic', 'hp': 2, 'kind': 'potion', 'qty': 1}}
+        os.makedirs(os.path.join(delve.folder(sid), 'crew'))
+        with mock.patch.object(ending, 'send', return_value='https://gh/r1'):
+            ending.finish(sid, post='REQUEST_CHANGES')
+        return sid, path
+
+    def push(self, text):
+        origin = os.path.join(self.dir, 'origin')
+        self.write(origin, text)
+        self.head = self.pr['headRefOid'] = git(origin, 'rev-parse', 'HEAD')
+        git(origin, 'update-ref', 'refs/pull/7/head', self.head)
+
+    def test_the_same_commit_is_not_reviewed_twice(self):
+        sid, path = self.reviewed()
+        self.refused('already delved #7 at this commit: nothing pushed', delve.new, 7, self.clone)
+        self.assertIn('1 untouched', visits.sentence(B.load(path), visits.look(B.load(path))))
+        self.pr['state'] = 'MERGED'
+        self.refused('merged now', delve.new, 7, self.clone)
+        self.pr['state'] = 'OPEN'
+        self.push('one\nTWO\n')
+        delve.reopen(sid)
+        self.refused('not finished', delve.new, 7, self.clone)
+
+    def test_a_second_visit(self):
+        sid, path = self.reviewed()
+        was = B.load(path)
+        self.push('one\ntwo\nthree\n')
+        self.assertIn('new commits', visits.sentence(was, visits.look(was)))
+        again, brief = delve.new(7, self.clone)
+        self.assertEqual(again, sid)
+        st = B.load(path)
+        self.assertEqual((st['visit']['n'], st['visit']['before']['url'], st['pr']['head'], st['monsters'], st['round']), (2, 'https://gh/r1', self.head, [], 1))
+        self.assertGreater(st['version'], was['version'], 'an open page notices')
+        self.assertEqual(git(st['pr']['worktree'], 'rev-parse', 'HEAD'), self.head)
+        self.assertEqual([L['c'] for L in st['files']['a.txt']['lines'] if L.get('since')], ['three'])
+        c = st['chests'][0]
+        self.assertEqual((len(st['chests']), c['ask'], c['state'], c['who'], B.settled(dict(c, state='open', **{'is': 'treasure'}))), (1, 'Asked it', 'sealed', visits.LAST, False))
+        self.assertEqual([(k['kind'], k['again']) for k in st['visit']['known']], [('cleared', True), ('open', True), ('dropped', True)])
+        self.assertIn('ASKED FOR LAST TIME', brief)
+        kept = os.path.join(delve.folder(sid), 'visits', '1')
+        self.assertEqual(B.load(os.path.join(kept, 'board.json'))['monsters'][0]['name'], 'Asked')
+        self.assertTrue(os.path.isdir(os.path.join(kept, 'crew')) and not os.path.exists(os.path.join(delve.folder(sid), 'crew')), 'old sessions remember old code')
+        self.assertEqual(delve.ids(), [sid])
+        with B.transaction(path) as st:
+            st['tavern']['pools'] = {'solid': [{'model': 'm', 'label': 'M'}]}
+            B.apply(st, {'kind': 'depart', 'party': [{'id': w, 'model': 'm'} for w in ('ranger', 'oracle')]})
+            self.assertEqual((B.member(st, 'ranger')['hp'], 't' in st['items']), (7, True))
+            text = crew.brief(st, B.member(st, 'ranger'), 'go', False)
+            for want in ('REVIEWED BEFORE', '- a.txt', 'THE CODE HAS CHANGED SINCE', 'Your last review asked for this, so check these first'):
+                self.assertIn(want, text)
+            B.crack(st, 1, 'ranger', 'treasure', 'a.txt:3 has it')
+            B.second(st, 1, 'oracle', 'treasure', 'a.txt:3 yes')
+            st['round'] = 2
+        r = ending.review(B.load(path))['body']
+        for want in ('Follow-up to [the last review](https://gh/r1)', '## Fixed since the last review', 'Asked it `a.txt`: a.txt:3 has it', '0 confirmed issues'):
+            self.assertIn(want, r)
+        first = heroes.everyone()['ranger']['xp']
+        with mock.patch.object(ending, 'send', return_value='https://gh/r2'):
+            ending.finish(sid, post='APPROVE')
+        self.assertGreater(heroes.everyone()['ranger']['xp'], first, 'a visit of its own')
+        self.assertEqual(heroes.everyone()['ranger']['delves'], 2)
+
+    def test_when_it_cannot_be_built_nothing_has_changed(self):
+        sid, path = self.reviewed()
+        with open(path, encoding='utf-8') as fh:
+            before = fh.read()
+        old = git(self.clone, 'rev-parse', delve.ref_name(7))
+        self.push('one\nTWO\n')
+        with mock.patch.object(visits.chests, 'bring_commits', side_effect=B.Refused('no')):
+            self.refused('no', delve.new, 7, self.clone)
+        with open(path, encoding='utf-8') as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertEqual((git(self.clone, 'rev-parse', delve.ref_name(7)), git(B.load(path)['pr']['worktree'], 'rev-parse', 'HEAD')), (old, old))
+        self.assertFalse(os.path.exists(os.path.join(delve.folder(sid), 'visits')))
+
+
+class Since(unittest.TestCase):
+    def files(self, **kw):
+        return {f: {'path': f, 'lines': [{'t': t, 'n': n + i, 'c': c} for i, (t, c) in enumerate(ls)]} for f, (n, ls) in kw.items()}
+
+    def test_only_what_the_author_changed(self):
+        before = self.files(a=(1, [('ctx', 'x'), ('add', 'p'), ('add', 'q')]), b=(1, [('add', 'same')]), gone=(1, [('add', 'z')]))
+        # rebased: every line moved down and the context is different, and one line of the PR is new
+        now = self.files(a=(90, [('ctx', 'other'), ('add', 'p'), ('add', 'NEW'), ('add', 'q')]), b=(50, [('ctx', 'k'), ('add', 'same')]), fresh=(1, [('add', 'n')]))
+        self.assertEqual(visits.changed(before, now), (['a', 'fresh'], ['gone']))
+        self.assertEqual([L['c'] for F in now.values() for L in F['lines'] if L.get('since')], ['NEW', 'n'])
+        undone = self.files(a=(1, [('add', 'p')]))
+        self.assertEqual(visits.changed(before, undone)[0], ['a'], 'taking a line out is a change too')
+
+    def board(self):
+        old = table()
+        old['monsters'][0].update(st='slain', hp=0)
+        old['ending'] = {'url': 'https://gh/r1', 'told': [1], 'at': 1, 'md': None}
+        old['pr']['clone'] = old['pr']['worktree'] = '/x'
+        chests.sync(old, [thread(5), thread(6)])
+        old['chests'][0].update({'state': 'open', 'is': 'spectre', 'opener': 'ranger', 'second': 'oracle', 'proof': 'Foo.cs:1'})
+        return old
+
+    def back(self, threads, change=False):
+        old, st = self.board(), table()
+        st['monsters'], st['tavern'] = [], {}
+        if change:
+            st['files'][F]['lines'][1]['c'] = 'var x = 2;'
+        with mock.patch.object(visits, 'history', return_value=(['abc fix'], False)):
+            return visits.fill(st, old, threads)
+
+    def test_marked_resolved_is_only_a_claim(self):
+        mine = thread(1, '**CRITICAL: it breaks**\n\nbecause', isResolved=True)
+        mine['comments']['nodes'].append(dict(mine['comments']['nodes'][0], author={'login': 'dev'}, body='Fixed in abc.'))
+        st = self.back([mine, thread(5), thread(6)])
+        c = st['chests'][0]
+        self.assertEqual((c['tid'], c['said_fixed'], c['state'], [x['who'] for x in c['said']]), ('T1', True, 'sealed', [visits.LAST, 'dev']))
+        self.assertIn('a claim, not a fix', crew.about_chest(c))
+        chests.sync(st, [mine, thread(5), thread(6)])
+        self.assertEqual((c['state'], len(st['chests'])), ('sealed', 3), 'and it does not go away when the board is refreshed')
+        B.look(dict(st, turn='party', phase='scatter'))
+        st.update(turn='party', phase='scatter')
+        B.add_monster(st, monster(name='Still', ttl='it still breaks', by='ranger', chest=1))
+        st['monsters'][0].update(st='slain', hp=0)
+        r = ending.review(st)['body']
+        self.assertIn('[What the last review asked](https://gh/c1), which is marked resolved', r)
+
+    def test_what_was_opened_last_time_stays_open_until_something_changes(self):
+        st = self.back([thread(5), thread(6)])
+        c = next(c for c in st['chests'] if c['tid'] == 'T5')
+        self.assertEqual((c['state'], c['carried'], ending.false_positives(st)), ('open', True, []), 'the author was told already')
+        self.assertFalse(any('caught' in w for rows in heroes.earned(st).values() for _, w in rows), 'and it was paid for')
+        self.assertTrue(B.settled(c))
+        st = self.back([thread(5), thread(6)], change=True)
+        self.assertEqual([c['state'] for c in st['chests']], ['sealed'] * 3)
 
 
 class Stacks(unittest.TestCase):
@@ -1416,21 +1583,33 @@ class Chests(Home):
         self.refused('sent The Ranger', B.hand_back, st)
         self.refused('Not sure', B.crack, st, 1, 'ranger', 'treasure', ' ')
         self.refused('it is a mimic', B.crack, st, 1, 'ranger', 'mimic', 'x')
-        B.crack(st, 1, 'ranger', 'treasure', 'fixed in 4ab12c')
+        self.refused('Point at the code', B.crack, st, 1, 'ranger', 'treasure', 'it looks fixed to me')
+        B.crack(st, 1, 'ranger', 'treasure', 'fixed in 4ab12c7')
         self.refused('second opinion', B.hand_back, st)
-        self.assertIn('SECOND OPINION', crew.brief(st, B.member(st, 'oracle'), 'go', True))
-        self.refused('other than', B.second, st, 1, 'ranger', True, 'me again')
-        self.refused('other than', B.second, st, 1, 'sg', True, 'me')
-        B.second(st, 1, 'oracle', False, 'that is another line')
+        text = crew.brief(st, B.member(st, 'oracle'), 'go', True)
+        self.assertIn('CHECK THIS OLD REVIEW COMMENT TOO', text)
+        for leak in ('4ab12c7', 'fixed in'):
+            self.assertNotIn(leak, text + json.dumps(st['log']), 'the second one checks blind')
+        self.refused('other than', B.second, st, 1, 'ranger', 'treasure', 'Foo.cs:1')
+        self.refused('other than', B.second, st, 1, 'sg', 'treasure', 'Foo.cs:1')
+        self.refused('Point at the code', B.second, st, 1, 'oracle', 'treasure', 'agreed')
+        B.second(st, 1, 'oracle', 'spectre', 'never true, see Foo.cs:9')
+        self.assertIn('fixed in 4ab12c7', st['log'][-1]['text'], 'both answers come out once both are in')
         self.assertEqual((st['chests'][0]['state'], st['items']), ('sealed', {}))
         B.crack(st, 1, 'ranger', 'treasure', 'fixed on line 80')
-        B.second(st, 1, 'delver', True, 'I see it')
+        B.second(st, 1, 'delver', 'treasure', '`if (x)` was added')
         self.assertEqual((st['items']['old-gold']['ap'], B.settled(st['chests'][0])), (1, True))
-        B.crack(st, 2, 'oracle', 'spectre', 'the caller checks')
-        B.second(st, 2, 'ranger', True, 'it does')
+        B.crack(st, 2, 'oracle', 'spectre', 'the caller checks, Foo.cs:3')
+        B.second(st, 2, 'ranger', 'spectre', 'Foo.cs:3 checks')
+        self.assertIn('Copilot was wrong', st['log'][-1]['text'])
         B.hand_back(st)
         got = heroes.earned(st)
-        self.assertEqual([sum(n for n, _ in got[w]) for w in ('ranger', 'oracle', 'delver')], [27, 22, 17], 'with a tenth on top, for a party of three')
+        self.assertEqual([sum(n for n, _ in got[w]) for w in ('ranger', 'oracle', 'delver')], [33, 33, 17], 'with a tenth on top, for a party of three')
+        r = ending.review(st)['body']
+        self.assertIn('do not hold up', r)
+        self.assertIn('[Copilot\u2019s comment](https://gh/c2) on `src/Foo.cs:11`: the caller checks, Foo.cs:3', r)
+        self.assertNotIn('do not hold up', ending.review(st, picks=[])['body'])
+        self.assertNotIn('gh/c1', r, 'what was fixed is no news to them')
 
     def test_a_mimic_bites_and_is_not_said_twice(self):
         st = self.table(1)
@@ -1446,8 +1625,29 @@ class Chests(Home):
         self.assertIn('**it still leaks** `src/Foo.cs:11`: [Copilot\u2019s comment](https://gh/c1)', r['body'])
         self.assertIn('0 confirmed issues', r['body'])
         m.update(st='wounded', hp=1)
-        B.flee(st, 2, 'oracle', 'the caller checks')
-        self.assertEqual((st['chests'][0]['is'], B.settled(st['chests'][0])), ('empty', True))
+        self.refused('Copilot said this first', B.flee, st, 2, 'oracle', 'the caller checks')
+        B.flee(st, 2, 'oracle', 'the caller checks', 'wrong')
+        self.assertEqual((st['chests'][0]['is'], B.settled(st['chests'][0]), list(st['items'])), ('spectre', True, ['ectoplasm-2']))
+        self.assertEqual(B.member(st, 'ranger')['hp'], 7, 'the bite fades')
+        self.assertIn([20, 'caught Copilot being wrong on Foo.cs:11'], heroes.earned(st)['oracle'])
+        r = ending.review(st)['body']
+        self.assertEqual((r.count('the caller checks'), 'Checked and cleared' in r), (1, False), 'said once')
+        self.assertIn('Copilot was wrong', ending.report(st))
+
+    def test_a_test_can_catch_a_false_positive_too(self):
+        st = self.table(1)
+        do(st, 'endturn')
+        B.add_monster(st, monster(name='The Lid', ttl='it still leaks', by='ranger', chest=1))
+        B.huddle(st) if st['phase'] == 'look' else talk(st)
+        B.take(st, 2, 'delver', 'refute', 'it is guarded')
+        B.hand_back(st)
+        do(st, 'test', monster=2)
+        before = json.dumps(st)
+        self.refused('Copilot said this first', B.tested, st, 2, 'false', 'ran it', out='ok')
+        self.assertEqual(json.dumps(st), before)
+        B.tested(st, 2, 'false', 'ran it ten times', out='ok', was='wrong')
+        self.assertIn([20, 'caught Copilot being wrong on Foo.cs:11'], heroes.earned(st)['delver'], 'who had argued it was wrong')
+        self.assertIn('false positive', st['log'][-1]['text'])
 
     def test_scrolls_are_for_the_hand_and_cannot_tell_is_an_answer(self):
         st = self.table()

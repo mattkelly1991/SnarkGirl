@@ -72,6 +72,7 @@ def blank(pr=None):
         'items': {}, 'eng': {}, 'bouts': {}, 'verdicts': {}, 'sign': {},
         'log': [], 'actions': [], 'progress': [], 'visited': [], 'runs': [],
         'chests': [],                      # old review comments nobody resolved; see chests.py
+        'visit': None,                     # going back to a PR: what is different since last time; see visits.py
         'campaign': None,                  # which one, what came before, what comes after; see campaign.py
         'mail': [],                        # what the Hand asked a teammate by name, unanswered
         'open': [],                        # raises and runs still waiting on SnarkGirl
@@ -911,14 +912,18 @@ def amend(st, mid, because, **new):
 
 
 def carried(st):
-    """Who walked out of the last chapter."""
-    return ((st['campaign'] or {}).get('carry') or {}).get('party', [])
+    """Who walked out of the last chapter, or was here on the last visit."""
+    return carry(st).get('party', [])
+
+
+def carry(st):
+    return (st['visit'] or {}).get('carry') or (st['campaign'] or {}).get('carry') or {}
 
 
 def rejoin(st):
     """Into the next chapter: the pack comes along, and everyone is fully healed. HP is there to end one delve, not the campaign."""
     if carried(st):
-        st['items'] = dict(json.loads(json.dumps(st['campaign']['carry']['items'])), **st['items'])
+        st['items'] = dict(json.loads(json.dumps(carry(st)['items'])), **st['items'])
         for it in st['items'].values():
             if it.get('armor') and not member(st, it.get('worn')):
                 it['worn'] = 'hand'
@@ -957,7 +962,7 @@ def testing(st, m):
 VERDICTS = {'real': 'It happened.', 'false': 'It did not happen.', 'unclear': 'That did not settle it.'}
 
 
-def tested(st, mid, verdict, how, cmd='', out='', shots=()):
+def tested(st, mid, verdict, how, cmd='', out='', shots=(), was=None):
     """The result of a test the Hand asked for. What a run shows outranks what anyone argued.
 
     real: it happened, so there is nothing left to prove. false: it was given
@@ -973,6 +978,8 @@ def tested(st, mid, verdict, how, cmd='', out='', shots=()):
     if not str(how or '').strip() or (verdict != 'unclear' and not (out or shots)):
         raise Refused('Say what was done, and attach what it showed: output, a screenshot, or both.')
     for_the_author(st, how)
+    if verdict == 'false' and m.get('chest') is not None and was not in ('wrong', 'fixed', 'unknown'):
+        raise Refused('%s said this first. Was that wrong all along, or fixed since? `--was wrong`, `fixed` or `unknown`.' % need_chest(st, m['chest'])['who'])
     st['open'] = [o for o in st['open'] if o is not asked]
     m.pop('wants', None)
     m['moved'] = st['round']
@@ -980,12 +987,12 @@ def tested(st, mid, verdict, how, cmd='', out='', shots=()):
                                       'shots': list(shots), 'round': st['round'], 'at': time.time()})
     progress(st, '')
     if verdict == 'false' and alive(m):
-        return flee(st, mid, 'sg', 'Tested for real: %s' % how)
+        return flee(st, mid, 'sg', 'Tested for real: %s' % how, was)
     if verdict == 'real' and m['st'] != 'slain':              # even one that fled: it happened
         dealt, m['hp'], m['st'] = m['hp'], 0, 'wounded'
         m.pop('cleared', None)
         if m.get('chest') is not None:
-            need_chest(st, m['chest'])['is'] = 'mimic'
+            need_chest(st, m['chest']).update({'is': 'mimic', 'proof': None})
         note(st, 'sg', 'Tested for real: it happened. %s' % how, icon='\U0001F9EA', monster=m['id'], dmg=dealt, beat='hit')
     else:
         note(st, 'sg', '%s %s' % (VERDICTS[verdict], how), icon='\U0001F9EA', monster=m['id'])
@@ -1070,6 +1077,19 @@ def quest(st, q):
 INSIDE = {'treasure': 'It was already fixed.', 'spectre': 'It was never true.', 'scroll': 'It is a matter of opinion.'}
 
 
+SHOWS = re.compile(r'`[^`]+`|[\w.-]+\.\w+:\d+|\bline \d+|\b[0-9a-f]{7,40}\b', re.I)      # a quote, a place, or a commit
+
+
+def show_it(st, what, proof):
+    """Whether a reviewer was right is not a matter of opinion, so the answer has to point at the code."""
+    if not str(proof or '').strip():
+        raise Refused('Say what in the code shows it. "Not sure" leaves it shut: `stuck`.')
+    if what in ('treasure', 'spectre') and not SHOWS.search(proof):
+        raise Refused('Point at the code that shows it: a file and line, a commit, or a quote in backticks.')
+    if what == 'spectre':                  # the review tells the PR author, so that nobody fixes what is not broken
+        for_the_author(st, proof)
+
+
 def need_chest(st, cid):
     c = next((c for c in st['chests'] if str(c['id']) == str(cid)), None)
     if not c or c['state'] == 'gone':
@@ -1083,8 +1103,8 @@ def spot(c):
 
 def settled(c):
     """May the player resolve it on GitHub? Only when it is fixed, was never true, or they let it go."""
-    return c['state'] == 'open' and not c.get('resolved') and (
-        c['is'] in ('treasure', 'spectre', 'empty') or (c['is'] == 'scroll' and c.get('choice') == 'drop'))
+    return c['state'] == 'open' and bool(c.get('tid')) and not c.get('said_fixed') and not c.get('resolved') and (
+        c['is'] in ('treasure', 'spectre', 'moot', 'empty') or (c['is'] == 'scroll' and c.get('choice') == 'drop'))
 
 
 def crack(st, cid, who, what, proof):
@@ -1100,37 +1120,40 @@ def crack(st, cid, who, what, proof):
         raise Refused('Still a problem? Then it is a mimic: `add-monster` with "chest": %s. Otherwise it is one of: %s.' % (cid, ', '.join(INSIDE)))
     if c['state'] != 'sealed':
         raise Refused('That one is not sealed.')
-    if not str(proof or '').strip():
-        raise Refused('Say what in the code shows it. "Not sure" leaves it shut: `stuck`.')
+    show_it(st, what, proof)
     c.pop('sent', None)
     c.update({'is': what, 'opener': who, 'proof': proof, 'state': 'open' if what == 'scroll' else 'claimed'})
-    note(st, who, 'Looked into the chest %s left on %s. %s %s' % (c['who'], spot(c), INSIDE[what], proof),
+    # what they found stays between them and SnarkGirl until somebody else has checked without knowing it
+    note(st, who, 'Looked into the chest %s left on %s. %s' % (c['who'], spot(c), INSIDE[what] + ' ' + proof if what == 'scroll' else
+                                                               'I have an answer. Somebody else checks it before I say.'),
          icon='\U0001F4DC' if what == 'scroll' else '\U0001F5DD\ufe0f')
     return c
 
 
-def second(st, cid, who, agrees, why):
-    """Somebody else checks what the opener said. If they do not see it, the chest shuts again."""
+def second(st, cid, who, what, why):
+    """Somebody else checks it too, without being told the first answer. Only if both say the same does it open."""
     c = need_chest(st, cid)
     others = [p['id'] for p in mates(st) if p['id'] != c.get('opener')]
     if c['state'] != 'claimed':
         raise Refused('Nobody is waiting for a second opinion on that one.')
     if who not in others and not (who == 'sg' and not others):
         raise Refused('It takes a teammate other than %s, still standing.' % member(st, c['opener'])['n'])
-    if not str(why or '').strip():
-        raise Refused('Say what you checked.')
-    if not agrees:
-        c.setdefault('tried', []).append({'who': c.pop('opener'), 'is': c.pop('is'), 'proof': c.pop('proof'), 'no': who, 'why': why})
+    show_it(st, what, why)
+    if what != c['is']:
+        c.setdefault('tried', []).append({'who': c.pop('opener'), 'is': c.pop('is'), 'proof': c.pop('proof'), 'no': who, 'said': what, 'why': why})
         c['state'] = 'sealed'
-        note(st, who, 'Does not see it that way, so the chest on %s shuts again. %s' % (spot(c), why), icon='\U0001F512')
+        t = c['tried'][-1]
+        note(st, who, 'Checked it too, and we do not agree, so the chest on %s shuts again. %s said %s: %s I say %s: %s' % (
+            spot(c), member(st, t['who'])['n'], t['is'], t['proof'], what, why), icon='\U0001F512')
         return c
     c.update(state='open', second=who, seconded=why)
     if c['is'] == 'treasure':
         gift(st, 'old-gold', {'n': 'Old Gold', 'ic': '\U0001FA99', 'kind': 'potion', 'ap': 1, 'use': 'Spend it for +1 AP. Somebody fixed this and never said so.'}, spot(c))
     else:
-        gift(st, 'ectoplasm-1', ectoplasm(1), spot(c))
-    note(st, who, 'Agrees. The chest on %s is open: %s %s' % (
-        spot(c), 'treasure.' if c['is'] == 'treasure' else 'a spectre, and it was never real.', why), icon='\U0001F381' if c['is'] == 'treasure' else '\U0001F47B', beat='chest')
+        gift(st, 'ectoplasm-2', ectoplasm(2), spot(c))
+    note(st, who, 'Checked it too, and says the same. The chest on %s is open: %s %s' % (
+        spot(c), 'treasure, already fixed.' if c['is'] == 'treasure' else 'a false positive. %s was wrong.' % c['who'], why), icon='\U0001F381' if c['is'] == 'treasure' else '\U0001F47B', beat='chest',
+         **({'wrong': c['who']} if c['is'] == 'spectre' else {}))
     return c
 
 
@@ -1145,6 +1168,21 @@ def stuck(st, cid, who, why):
     c.setdefault('tried', []).append({'who': who, 'why': why})
     note(st, who, 'Could not tell what is in the chest on %s. %s' % (spot(c), why), icon='\U0001F512')
     return c
+
+
+def disprove(st, m, by, why, was):
+    """An old comment that was taken for real, and did not hold up after all. Returns what to say when the reviewer was wrong."""
+    c = need_chest(st, m['chest'])
+    c.update({'is': {'wrong': 'spectre', 'fixed': 'treasure'}.get(was, 'moot'), 'proof': why, 'fought': True})
+    if was != 'wrong' or c.get('caught'):
+        return ''
+    # whoever showed it; if SnarkGirl made the call, whoever had argued it was wrong
+    c['caught'] = [by] if by != 'hand' and member(st, by) else list(dict.fromkeys(t['who'] for t in m.get('takes', []) if t['stance'] == 'refute'))
+    p = member(st, c['opener'])
+    if p and c.get('bite') and 'hp' in p:
+        p['hp'] = min(p['hpmax'], p['hp'] + c['bite'])
+    gift(st, 'ectoplasm-2', ectoplasm(2), m['name'])
+    return 'That is a false positive caught: %s was wrong. The bite fades, and it leaves something behind.' % c['who']
 
 
 def gift(st, key, item, source):
@@ -1164,6 +1202,7 @@ def mimic(st, m):
     c.update({'state': 'open', 'is': 'mimic', 'opener': m['by'], 'monster': m['id']})
     p = member(st, m['by'])
     n = hurt(st, m['by'], min(BITE[m['sev']], p['hp'] - 1), m) if p and m['by'] != 'hand' and p.get('hp', 0) > 1 else 0
+    c['bite'] = n
     note(st, 'sg', 'The chest %s left on %s was a mimic%s. That comment is still right.' % (
         c['who'], spot(c), ', and it bit %s for %d HP' % (p['n'], n) if n else ''), icon='\U0001F9F0', monster=m['id'], beat='mimic')
 
@@ -1366,14 +1405,17 @@ def retract(st, mid, n, why):
     return st
 
 
-def flee(st, mid, by, why=None):
+def flee(st, mid, by, why=None, was=None):
     """Proven not to be an issue. No loot, and what fighting it cost still hurts.
 
     Unless it was a spectre: SnarkGirl saw it, it attacked somebody for missing it, and it was never real.
+    was: for an old review comment, whether it was 'wrong' all along, 'fixed' since, or 'unknown'.
     """
     m = need_monster(st, mid)
     if not alive(m):
         raise Refused('%s is already off the board.' % m['name'])
+    if m.get('chest') is not None and was not in ('wrong', 'fixed', 'unknown'):
+        raise Refused('%s said this first. Was that wrong all along, or has it been fixed since? `--was wrong`, `fixed` or `unknown`.' % need_chest(st, m['chest'])['who'])
     if not why:
         raise Refused('Say what proved it harmless - the author gets told.')
     for_the_author(st, why)
@@ -1383,8 +1425,8 @@ def flee(st, mid, by, why=None):
             b.update(defence=why, dmg=0, bite=hurt(st, b['by'], BITE[m['sev']], m))
     st['eng'].pop(str(m['id']), None)
     spectre = unmask(st, m)
-    if m.get('chest') is not None:             # whatever the comment was about, it is not a problem now
-        need_chest(st, m['chest']).update({'is': 'empty', 'proof': why})
+    if m.get('chest') is not None:
+        spectre = disprove(st, m, by, why, was) or spectre
     note(st, by, '%s fled. No kill, no reward. %s' % (m['name'], why) if not spectre else '%s was a spectre. It was never real. %s %s' % (m['name'], why, spectre),
          icon='\U0001F47B' if spectre else '\U0001F32B️', monster=m['id'], beat='flee')
     return st

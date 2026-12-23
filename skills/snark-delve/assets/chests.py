@@ -48,16 +48,32 @@ def chest(t):
             'said': [{'who': writer(c), 'text': c['body'][:4000]} for c in cs]}
 
 
+def adopt(ours, threads):
+    """Find the thread each of our own old findings became. Resolved or not, it still has to be checked."""
+    for t in threads:
+        for c in ours:
+            if not c.get('tid') and c['ask'] in t['comments']['nodes'][0]['body'] and c['file'] == t['path']:
+                x = chest(t)
+                c.update({k: x[k] for k in ('tid', 'url', 'no', 'when', 'outdated', 'n')}, said=c['said'] + x['said'][1:], said_fixed=t['isResolved'])
+                break
+
+
 def sync(st, threads):
     """Bring the chests up to date with GitHub. Returns how many are new."""
-    have, new = {c['tid']: c for c in st['chests']}, 0
+    new = 0
+    adopt([c for c in st['chests'] if c.get('ours')], threads)
+    have = {c['tid']: c for c in st['chests'] if c['tid']}
     open_now = {t['id']: t for t in threads if not t['isResolved']}
     for tid, c in have.items():
         if tid in open_now:
+            c['said_fixed'] = False
             if c['state'] == 'sealed':
-                c.update({k: v for k, v in chest(open_now[tid]).items() if k in ('n', 'said', 'no', 'outdated')})
+                now = chest(open_now[tid])
+                c.update({k: now[k] for k in ('n', 'no', 'outdated')}, said=c['said'][:1] + now['said'][1:] if c.get('ours') else now['said'])
         elif c['state'] == 'open':
             c.setdefault('resolved', time.time())
+        elif c.get('ours'):
+            c['said_fixed'] = True                    # they say so, which is a reason to look, not to stop looking
         else:
             c['state'] = 'gone'                       # somebody else resolved it
     ours = [m['ttl'] for m in st['monsters'] if not m.get('chest')]

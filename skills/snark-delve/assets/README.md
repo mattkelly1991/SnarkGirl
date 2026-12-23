@@ -5,6 +5,7 @@ delve.py        sessions: new, list, resume, finish, remove, stop
 board.py        the rules: AP, turns, engage, rulings, damage, flee, slay
 cave.py         builds a starting board from mechanical facts only
 party.py        the seven classes, who suits a PR, and how big a place it is
+visits.py       going back to a PR after new commits: what was asked, what changed
 chests.py       old review comments: fetched as chests, resolved on the player's click
 campaign.py     a stack of PRs: the order, and what one chapter hands to the next
 heroes.py       EXP and levels, worked out from finished boards
@@ -28,6 +29,7 @@ Nothing is copied per session. Each delve is a folder in `~/.snarkgirl/delves`:
 <owner>-<repo>-<pr>/board.json     the ONE source of truth
 <owner>-<repo>-<pr>/terrain.txt    the briefing the DM started from
 <owner>-<repo>-<pr>/.wake-cursor   the last action SnarkGirl has seen
+<owner>-<repo>-<pr>/visits/<n>/    earlier visits to the same PR, put away whole
 <owner>-<repo>-<pr>/jobs/          one record and one output file per job
 <owner>-<repo>-<pr>/shots/         screenshots from tests
 setup/<owner>-<repo>.json          what a repo needs to run; never secrets

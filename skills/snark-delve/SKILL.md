@@ -36,6 +36,8 @@ All of it goes through `delve.py`, run straight from this skill's `assets/` fold
 | The user says | Run |
 |---|---|
 | "delve #1234" | `python delve.py new 1234 --clone <their clone>` (a PR URL works too) |
+| "delve #1234 again", "they fixed it" | the same `new`. See [Going back](#going-back) |
+| "did anyone fix what I asked for?" | `python delve.py check` |
 | "show my delves" | `python delve.py list` |
 | "resume the delve", "pick #1234 back up" | `python delve.py resume 1234` |
 | "keep playing" one that was finished | `python delve.py resume 1234 --reopen` |
@@ -62,6 +64,25 @@ The board starts with **no monsters**, which is correct: nothing has been found 
 - **You may be a new SnarkGirl with none of the old conversation.** The board and `terrain.txt` are your memory: read the monsters, the log and any unanswered argument before you speak. The teammates are gone too, so launch new ones with what the board says they found.
 - **Still in the tavern?** If `show` says the Hand is waiting for `dm.py quest`, put up the notice.
 - Otherwise pick up whoever's turn it is. If it is the party's, run their turn. Then arm `wake`.
+
+### Going back
+
+You reviewed it, they pushed, and the player wants another look. `python delve.py new 1234` again works it out:
+
+- **Nothing pushed since:** it refuses, and says how many of the things they asked for are marked resolved or answered. Tell the player that. `resume 1234 --reopen` goes on with the old one if they want to.
+- **New commits:** it starts **visit 2** in the same place, with a new worktree state and a clean board, and prints what is different. The last visit is kept in `visits/1/`. Then it is an ordinary delve: put up the notice, saying in `what` what changed since.
+- **Not finished yet, but the PR moved:** finish that one first, or remove it.
+
+`python delve.py check` asks GitHub about every finished delve: did the PR move, and what became of what was asked.
+
+On a return visit:
+
+- **Everything the last review asked for is a chest again**, even when its thread is marked resolved. Marked resolved is a claim. Have those opened first, all of them, and spread them over the party: this is what the player came back for. A fix that covers one case and misses another is a mimic.
+- **Then what changed.** The board marks every line that is new since last time, from the PR's own diff, so it is right after a rebase too. `crew.py` sends everyone there first. A fix is where new bugs come from.
+- **What was cleared stays cleared**, unless its code changed; `crew.py` says which. Something found last time and never posted may be raised again if it is still there.
+- **Files read last time that have not changed count as reviewed.**
+- The party comes back healed, with the pack, and earns fresh EXP.
+- The review is a follow-up: it links the last one, lists what is fixed, and points at what is not. When everything is settled and nothing new is standing, Finish says so. Whether to approve is the player's call: never pick it for them.
 
 ### 3. Removing
 
@@ -284,7 +305,8 @@ Finishing a delve pays EXP to the Hand and to each class, **whichever model was 
 | Calling for a test that settled it (the Hand: ordering one) | 10 |
 | Clearing your own finding | 5 |
 | Being attacked by a spectre | 10 |
-| Opening a chest: treasure or a spectre | 10, and 5 for the second opinion |
+| Showing that another reviewer was wrong | 20, and 10 for the second answer |
+| Opening a chest that was already fixed | 10, and 5 for the second answer |
 | Proving an old comment is still right | 5 |
 | Still standing at the end | 10 |
 | A small party, on top of all that | +50% with one teammate, +25% with two, +10% with three |
@@ -446,12 +468,15 @@ Every unresolved review comment on the PR, from Copilot, Claude or anyone, start
 |---|---|---|
 | 🧰 **Mimic** | still true now | `add-monster` with `"chest": 3`, `by` whoever checked. It bites them and is a normal monster from there |
 | 🎁 **Treasure** | true when it was written, fixed since | `crack 3 ranger treasure --proof "Fixed in 4ab12c: the check is on line 80 now"` |
-| 👻 **Spectre** | never true | `crack 3 ranger spectre --proof "..."` |
+| 👻 **Spectre** | never true: the reviewer was wrong | `crack 3 ranger spectre --proof "The caller checks it, Api.cs:41"` |
 | 📜 **Scroll** | only a preference or a question | `crack 3 ranger scroll --proof "..."`. The player decides: still wants it, or lets it go |
 | 🔒 *Cannot tell* | | `stuck 3 ranger --why "..."`. It stays shut. "Not sure" is never "fixed" |
 
 - `python dm.py chest 3` prints the whole comment and how to look at the code it was written about. `crew.py` tells every teammate which chests there are, and puts one the player sent them to first.
-- **Treasure and spectres need a second teammate**, who checks for themselves: `second 3 oracle yes --why "..."`. A `no` shuts it again. `hand-back` waits for that, and for anyone the player sent. If two of them cannot agree, put it up as a mimic and have it tested.
+- **Never take a reviewer's word for it, and never dismiss one either.** Copilot, Claude and people are all wrong sometimes, and this is where that comes out. Whether it was right is decided by the code: treasure and spectres need proof that points at it (a file and line, a commit, or a quote in backticks), and the board refuses anything else.
+- **The second teammate checks blind.** `second 3 oracle spectre --why "..."` takes *their own* answer, and it opens only if both say the same. `crew.py` asks them without saying what the first one found. **Do not tell them, in a brief or in `say`.** If they differ it shuts again, both answers are shown, and the way to settle it is to put it up as a mimic and have it tested. `hand-back` waits for the second answer, and for anyone the player sent.
+- **Catching a false positive is as good as finding a bug**, and the board pays it like one. Nobody has to fix what is not broken, and the author hears it from the review: Finish lists every one under "Earlier comments that do not hold up", with the proof, so write the proof for them.
+- **A mimic that turns out not to be one** still has to say which: `flee 7 --by ranger --why "..." --was wrong` (a false positive after all: the bite fades, and whoever showed it gets the credit), `--was fixed`, or `--was unknown`. The same goes for `tested ... false`. Use `unknown` only when nobody can tell; it is not a way to skip the question.
 - **Somebody runs into the same bug on their own?** That opens the chest as a mimic. Never put up a second monster for it.
 - Give each teammate at most one or two to check, next to their own exploring. Chests never hold up the ending.
 - **You cannot resolve anything on GitHub**, and must not try another way. Finish offers the player the settled ones, unticked; their click resolves them. A mimic goes in the review as a pointer to the comment that already says it.
@@ -582,6 +607,7 @@ What goes in the review:
 - **Cornered or still standing** → left out unless the user ticks it, and then it is a question, because not everyone signed.
 - **Argued against and never amended** → marked with a warning, and `finish --post` from chat refuses it.
 - **Fled** → listed as checked and cleared, unless the user unticks it. *"We looked and it's fine"* is worth as much to an author as a defect.
+- **False positives** from other reviewers → listed with what rules them out, ticked, so nobody fixes what is not broken.
 - **Mimics** → a line pointing at the comment that already says it, never a second comment.
 - **Banished** → never posted. It is only in the user's own file.
 - A finding on a changed line becomes an inline comment there. Anything else goes in the body.

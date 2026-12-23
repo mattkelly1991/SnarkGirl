@@ -15,7 +15,7 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py add-monster monsters.json
     python dm.py chest 3                   # an old review comment, in full, and how to check it
     python dm.py crack 3 ranger treasure --proof "..."   # treasure | spectre | scroll; a mimic is add-monster with "chest": 3
-    python dm.py second 3 oracle yes --why "..."         # somebody else agrees, or not
+    python dm.py second 3 oracle treasure --why "..."    # somebody else checked, without knowing the first answer
     python dm.py stuck 3 ranger --why "..."              # could not tell; it stays shut
     python dm.py want ranger tonic --why "..."   # a teammate asks for something from the pack; --for oracle
     python dm.py look                      # everyone is back: your own turn to look, before the huddle
@@ -140,6 +140,10 @@ def show(st, sid):
     if keeper.running(sid) and not keeper.ME:
         print('A CALLED-BACK SNARKGIRL HAS THE TABLE since %s. Wait for her, or `dm.py take-over`.' % keeper.since(sid))
     print('PR #%s %s' % (st['pr'].get('number'), st['pr'].get('title')))
+    if st['visit']:
+        v = st['visit']
+        print('VISIT %d. Last time was %s%s. Changed since: %s' % (v['n'], v['before']['sha'], ', and the history was rewritten' if v['rewritten'] else '',
+                                                                  ', '.join(v['changed']) or 'nothing in the PR itself'))
     if st['campaign']:
         import campaign
         print('CAMPAIGN %s, part %d of %d%s' % (st['campaign']['id'], st['campaign']['n'], st['campaign']['of'],
@@ -193,7 +197,7 @@ def show(st, sid):
     for c in st['chests']:
         if c['state'] in ('sealed', 'claimed'):
             print('  [chest %s] %s on %s, %s: %s' % (c['id'], c['who'], B.spot(c), 'the Hand sent %s to open it' % c['sent'] if c.get('sent') else
-                  'needs a second opinion' if c['state'] == 'claimed' else 'sealed', ' '.join(c['said'][0]['text'].split())[:90]))
+                  'needs a second opinion' if c['state'] == 'claimed' else 'sealed' + (', and they marked it resolved' if c.get('said_fixed') else ''), ' '.join(c['said'][0]['text'].split())[:90]))
     for mid, w in st['eng'].items():
         if w != 'hand':
             print('  !! %s is held in a fight with [id %s] %s: their next brief starts with settling it' % (w, mid, B.monster(st, mid)['name']))
@@ -312,7 +316,7 @@ def do_tested(st, a):
         os.makedirs(folder, exist_ok=True)
         shutil.copyfile(f, os.path.join(folder, name))
         shots.append(name)
-    B.tested(st, a.monster, a.verdict, a.how, a.cmdline or '', out, shots)
+    B.tested(st, a.monster, a.verdict, a.how, a.cmdline or '', out, shots, a.was)
     return 'recorded.'
 
 
@@ -348,7 +352,7 @@ MOVES = {
     'quest': do_quest,
     'cast': do_cast,
     'crack': lambda st, a: B.crack(st, a.chest, a.who, a.what, a.proof) and ('it goes to the Hand.' if a.what == 'scroll' else 'now somebody else has to agree: `second`.'),
-    'second': lambda st, a: B.second(st, a.chest, a.who, a.agrees == 'yes', a.why) and ('open.' if a.agrees == 'yes' else 'shut again.'),
+    'second': lambda st, a: 'open.' if B.second(st, a.chest, a.who, a.what, a.why)['state'] == 'open' else 'they do not agree, so it is shut again.',
     'stuck': lambda st, a: B.stuck(st, a.chest, a.who, a.why) and 'it stays shut.',
     'want': lambda st, a: B.ask_item(st, a.who, a.item, a.why, a.to) and 'asked. The Hand decides%s.' % (', and that is you: `play grant %d`, or `--text no`' % st['log'][-1]['req']['id'] if st['auto'] else ''),
     'look': do_look,
@@ -359,7 +363,7 @@ MOVES = {
         len(st['rooms']) - len(B.unexplored(st)), len(st['rooms'])),
     'add-monster': do_add,
     'hit': lambda st, a: B.damage(st, a.monster, a.n, a.by, a.text, a.defence) and hit_back(st, a),
-    'flee': lambda st, a: B.flee(st, a.monster, a.by, a.why) and st['log'][-1]['text'],
+    'flee': lambda st, a: B.flee(st, a.monster, a.by, a.why, a.was) and st['log'][-1]['text'],
     'sign': lambda st, a: B.sign(st, a.monster, a.by) and 'signed by %s.' % a.by,
     'slay': lambda st, a: B.slay(st, a.monster, a.by, blob(a.loot)) and 'slain.',
     'progress': lambda st, a: B.progress(st, a.text, a.who, 'done' if a.done else 'run') and 'noted.',
@@ -394,6 +398,7 @@ def parser():
 
     f = sub.add_parser('flee'); f.add_argument('monster')
     f.add_argument('--by', required=True); f.add_argument('--why', required=True)
+    f.add_argument('--was', choices=['wrong', 'fixed', 'unknown'], help='for an old review comment: was it wrong all along, or fixed since?')
 
     sg = sub.add_parser('sign'); sg.add_argument('monster'); sg.add_argument('--by', default='sg')
 
@@ -415,6 +420,7 @@ def parser():
     ho = sub.add_parser('howto', help='the quickest real test for a monster; the player sees it under Test it')
     ho.add_argument('monster'); ho.add_argument('text')
     te = sub.add_parser('tested', help='the result of a test the Hand asked for')
+    te.add_argument('--was', choices=['wrong', 'fixed', 'unknown'], help='when it is false, and an old review comment said it')
     te.add_argument('monster'); te.add_argument('verdict', choices=list(B.VERDICTS))
     te.add_argument('--how', required=True, help='what was done and what it showed, in plain words')
     te.add_argument('--cmd', dest='cmdline', help='the command, so anyone can run it again')
@@ -428,7 +434,7 @@ def parser():
     ck = sub.add_parser('crack', help='a teammate checked an old comment')
     ck.add_argument('chest'); ck.add_argument('who'); ck.add_argument('what', choices=list(B.INSIDE)); ck.add_argument('--proof', required=True)
     se = sub.add_parser('second', help='another teammate checked it too')
-    se.add_argument('chest'); se.add_argument('who'); se.add_argument('agrees', choices=['yes', 'no']); se.add_argument('--why', required=True)
+    se.add_argument('chest'); se.add_argument('who'); se.add_argument('what', choices=[*B.INSIDE, 'mimic', 'unsure']); se.add_argument('--why', required=True)
     sk = sub.add_parser('stuck', help='they could not tell'); sk.add_argument('chest'); sk.add_argument('who'); sk.add_argument('--why', required=True)
     sub.add_parser('look', help='end the scatter; your own look at the code')
     sub.add_parser('huddle', help='end your look; the party hears each other, and you')

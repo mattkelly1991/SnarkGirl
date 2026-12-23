@@ -9,7 +9,7 @@ and it pays for being right rather than for being loud:
   a test somebody called for, when it settled the matter
   clearing your own finding
   being attacked by something that was never real
-  opening an old review comment, or agreeing on what was in it
+  opening an old review comment, and most of all showing that the reviewer was wrong
   being there at the end
 
 Finding something pays nothing by itself. Nothing SnarkGirl plays on Auto counts
@@ -25,7 +25,7 @@ import delve
 import party as P
 
 KILL = {'low': 10, 'med': 20, 'high': 30}
-ASSIST, REFUTED, SETTLED, OWNED_UP, THERE, WRONGED, OPENED = 5, 10, 10, 5, 10, 10, 10
+ASSIST, REFUTED, SETTLED, OWNED_UP, THERE, WRONGED, OPENED, DEBUNKED = 5, 10, 10, 5, 10, 10, 10, 20
 RANKS = [(1, 'Newcomer'), (3, 'Regular'), (5, 'Veteran'), (8, 'Legend')]
 HEART_AT = (2, 5, 8)             # one more HP at each
 FEW = {1: .5, 2: .25, 3: .1}     # what a small party earns on top, by its size
@@ -91,9 +91,14 @@ def earned(st):
             if mid in ordered:
                 pay('hand', SETTLED, 'had %s tested' % name)
     for c in st.get('chests', []):
-        if c['state'] == 'open' and c['is'] in ('treasure', 'spectre'):
-            pay(c['opener'], OPENED, 'opened the chest on %s' % B.spot(c))
-            pay(c['second'], ASSIST, 'agreed on the chest on %s' % B.spot(c))
+        if c.get('carried'):               # paid for on the last visit
+            continue
+        if c['state'] == 'open' and c['is'] in ('treasure', 'spectre') and not c.get('fought'):
+            wrong = c['is'] == 'spectre'           # a false positive caught is worth a real bug
+            pay(c['opener'], DEBUNKED if wrong else OPENED, 'caught %s being wrong on %s' % (c['who'], B.spot(c)) if wrong else 'opened the chest on %s' % B.spot(c))
+            pay(c['second'], OPENED if wrong else ASSIST, 'came to the same answer on %s' % B.spot(c))
+        for who in c.get('caught', []) if c['state'] == 'open' and c['is'] == 'spectre' else []:
+            pay(who, DEBUNKED, 'caught %s being wrong on %s' % (c['who'], B.spot(c)))
     if st['round'] > 1:
         for p in st['party']:
             if not B.down(p) and p.get('joined', 0) < st['round']:
@@ -125,8 +130,15 @@ def _write(paid):
     B._retry(lambda: os.replace(tmp, path()))
 
 
+def _key(sid, st):
+    """Every visit to a PR is a delve of its own."""
+    n = (st.get('visit') or {}).get('n', 1)
+    return sid if n == 1 else '%s#%d' % (sid, n)
+
+
 def _pay(paid, sid, st):
     """Never lowers anybody: delving a PR again can only improve on last time."""
+    sid = _key(sid, st)
     for who, rows in earned(st).items():
         mine = paid.setdefault(who, {})
         mine[sid] = max(mine.get(sid, 0), sum(n for n, _ in rows))
@@ -164,7 +176,7 @@ def bank(sid, st):
     os.makedirs(delve.home(), exist_ok=True)
     with B._file_lock(path()):
         paid = _open()
-        before = {who: sum(n for s, n in mine.items() if s != sid) for who, mine in paid.items()}
+        before = {who: sum(n for s, n in mine.items() if s != _key(sid, st)) for who, mine in paid.items()}
         _pay(paid, sid, st)
         _write(paid)
     return {who: {'got': sum(n for n, _ in rows), 'why': rows, 'was': level(before.get(who, 0)),

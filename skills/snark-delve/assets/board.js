@@ -193,18 +193,19 @@ function tipMove(e){ const w=tip.offsetWidth, hh=tip.offsetHeight;
 function tipOff(){ tip.classList.remove('on'); }
 
 /* ===================== rooms & code ===================== */
+const sinceIn = f => ((S.visit||{}).changed||[]).includes(f);
 function rooms(){
   if((!cur || !(S.files||{})[cur] && !(S.monsters||[]).some(m=>m.file===cur)) && (S.rooms||[]).length) cur=S.rooms[0].f;
-  tabs.innerHTML=(S.rooms||[]).map(r=>`<div class="tab ${r.f===cur?'on':''}" data-f="${esc(r.f)}" onclick="go(${jsq(r.f)})">${esc(r.short)}${r.n?`<span class="b">${r.n}</span>`:''}</div>`).join('');
+  tabs.innerHTML=(S.rooms||[]).map(r=>`<div class="tab ${r.f===cur?'on':''} ${sinceIn(r.f)?'moved':''}" data-f="${esc(r.f)}" onclick="go(${jsq(r.f)})">${esc(r.short)}${r.n?`<span class="b">${r.n}</span>`:''}</div>`).join('');
 }
 /* Rebuilding the code on every board update would throw away a half-written
    issue and the reader's place, so an update only redraws the findings. */
 function go(f,fid){ if(!f) return; cur=f;
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.f===f));
   const F=(S.files||{})[f], R=(S.rooms||[]).find(r=>r.f===f)||{adds:0,dels:0,n:0};
-  vp.textContent=vp.title=f; vs.textContent=F?`+${R.adds} / -${R.dels}  ·  ${R.n} monster${R.n===1?'':'s'}`:'not part of this diff';
+  vp.textContent=vp.title=f; vs.textContent=F?`+${R.adds} / -${R.dels}  ·  ${R.n} monster${R.n===1?'':'s'}${sinceIn(f)?'  ·  changed since last time':''}`:'not part of this diff';
   if(shown!==f){ shown=f; pi=-1; dragA=dragB=null;
-    code.innerHTML='<div id="Ttop"></div>'+(F?F.lines.map((L,i)=>`<div class="lw"><div class="ln ${L.t}" id="L${i}" data-i="${i}">
+    code.innerHTML='<div id="Ttop"></div>'+(F?F.lines.map((L,i)=>`<div class="lw"><div class="ln ${L.t} ${L.since?'since':''}" ${L.since?'title="New since your last review"':''} id="L${i}" data-i="${i}">
     <span class="g"></span><span class="n"><span class="plus" onclick="event.stopPropagation();compose(${i},${i})" title="raise an issue on this line">+</span>${L.n}</span>
     <span class="c">${esc(L.c)||' '}</span></div><div class="th" id="T${i}"></div></div>`).join('')
     :'<div style="padding:30px;color:#6a5f84">This PR did not touch this file. The finding above is about what the change does to it.</div>');
@@ -226,19 +227,23 @@ const clock = at => `<time class="clk" data-at="${+at}">${secs(at)}</time>`;
 const sgDoing = () => { const x=(S.progress||[]).filter(p=>p.who==='sg').pop(); return x&&x.st==='run'?x.t:''; };
 /* ---- chests: old review comments nobody resolved */
 const CH = {treasure:['🎁','already fixed','#e8b44a'],spectre:['👻','never true','#b9a6ff'],mimic:['🧰','still applies','#ff8f8f'],
-            empty:['🕸️','not a problem now','#9b90b4'],scroll:['📜','yours to decide','#5ad8e0']};
+            moot:['✅','not a problem now','#7ddb8f'],empty:['✅','not a problem now','#7ddb8f'],scroll:['📜','yours to decide','#5ad8e0']};
 const chmd = t => ticks(esc(t)).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+const inside = c => c.is==='spectre' ? `false positive, ${c.who} was wrong` : CH[c.is][1];
+/* who tends to be right: only what has been opened counts */
+const tally3 = () => { const by={}; (S.chests||[]).filter(c=>c.state==='open'&&['spectre','treasure','mimic'].includes(c.is)).forEach(c=>{ const x=by[c.who]=by[c.who]||[0,0]; x[c.is==='spectre'?1:0]++; });
+  return Object.entries(by).map(([w,[r,n]])=>`<b>${esc(w)}</b> ${[r&&r+' right',n&&n+' wrong'].filter(Boolean).join(', ')}`).join(' · '); };
 const chests = () => (S.chests||[]).filter(c=>c.state!=='gone' && c.is!=='mimic');          // a mimic is on the board as a monster
-const canResolve = c => c.state==='open' && !c.resolved && (['treasure','spectre','empty'].includes(c.is) || c.is==='scroll'&&c.choice==='drop');
+const canResolve = c => c.state==='open' && !c.resolved && (['treasure','spectre','moot','empty'].includes(c.is) || c.is==='scroll'&&c.choice==='drop');
 function chestCard(c){ const k=c.state==='open'?CH[c.is]:null, first=c.said[0], name=w=>esc(nameOf(w).n);
-  const state = k ? (c.is==='scroll'&&c.choice ? (c.choice==='keep'?'you still want it':'you let it go') : k[1])
-    : c.state==='claimed' ? `${name(c.opener)} says ${CH[c.is][1]}, and needs a second opinion` : c.sent ? `${name(c.sent)} will open it` : 'sealed';
+  const state = k ? (c.is==='scroll'&&c.choice ? (c.choice==='keep'?'you still want it':'you let it go') : esc(inside(c)))
+    : c.state==='claimed' ? `${name(c.opener)} has an answer, and somebody else is checking it blind` : c.sent ? `${name(c.sent)} will open it` : 'sealed';
   return `<div class="r1"><div class="av" style="background:#2c2412">${k?k[0]:'🧰'}</div>
-     <div class="ttl"><span class="mn" style="color:${k?k[2]:'#e8b44a'}">${esc(c.who)}</span> left this ${esc(c.when)} <span class="chst">${state}${c.resolved?' · ✅ resolved on GitHub':''}</span>
+     <div class="ttl"><span class="mn" style="color:${k?k[2]:'#e8b44a'}">${esc(c.who)}</span> ${c.ours?'asked for this':'left this '+esc(c.when)} <span class="chst">${state}${c.said_fixed&&c.state!=='open'?', and they marked it resolved':''}${c.resolved?' · ✅ resolved on GitHub':''}</span>
       <div class="chq">${chmd(first.text.length>420?first.text.slice(0,420)+'…':first.text)}</div>
       ${c.said.slice(1).map(x=>`<div class="chq"><b>${esc(x.who)}</b> ${chmd(x.text.slice(0,300))}</div>`).join('')}
-      ${c.proof?`<div class="why">${k?k[0]:'🗝️'} ${esc(c.proof)}${c.seconded?` <i>${name(c.second)}: ${esc(c.seconded)}</i>`:''}</div>`:''}
-      ${(c.tried||[]).map(t=>`<div class="why" style="opacity:.75">🔒 ${name(t.no||t.who)}: ${esc(t.why)}</div>`).join('')}
+      ${c.proof&&k?`<div class="why">${k?k[0]:'🗝️'} ${esc(c.proof)}${c.seconded?` <i>${name(c.second)}: ${esc(c.seconded)}</i>`:''}</div>`:''}
+      ${(c.tried||[]).map(t=>`<div class="why" style="opacity:.75">🔒 ${t.no?`${name(t.who)} said ${esc(t.is)}, ${name(t.no)} said ${esc(t.said||'no')}`:name(t.who)+' could not tell'}: ${esc(t.why)}</div>`).join('')}
       <div class="btns">${c.state==='sealed'&&!c.sent?actBtn('🗝️ send someone',1,`sendTo(${c.id})`,'go'):''}
        ${c.state==='open'&&c.is==='scroll'&&!c.choice?actBtn('📜 still want it',0,`act('scroll',{chest:${c.id},pick:'keep'})`)+actBtn('let it go',0,`act('scroll',{chest:${c.id},pick:'drop'})`):''}
        <a href="${esc(c.url)}" target="_blank" rel="noopener">on GitHub</a></div></div></div>`; }
@@ -258,7 +263,7 @@ function openResolve(){ const L=(S.chests||[]).filter(canResolve), picks=openRes
    <div class="h"><div class="av" style="background:#1d3326;border-color:#2d4a3a">✅</div>
     <div><div class="nm" style="color:var(--gr)">Old comments that are settled</div><div class="tg3">tick the ones to resolve on GitHub, as you</div></div></div>
    <div style="margin-top:12px;max-height:50vh;overflow-y:auto">${L.map(c=>`<label class="fr"><input type="checkbox" onchange="this.checked?openResolve.p.add(${c.id}):openResolve.p.delete(${c.id});rgo.disabled=!openResolve.p.size;rgo.textContent='Resolve '+(openResolve.p.size||'')+' on GitHub'">
-     <span>${CH[c.is][0]} <b>${esc(c.who)}</b> on ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}, ${c.is==='scroll'?'you let it go':CH[c.is][1]}. <a href="${esc(c.url)}" target="_blank" rel="noopener">open it</a>
+     <span>${CH[c.is][0]} <b>${esc(c.who)}</b> on ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}, ${c.is==='scroll'?'you let it go':esc(inside(c))}. <a href="${esc(c.url)}" target="_blank" rel="noopener">open it</a>
       <span class="chq">${esc(c.said[0].text.slice(0,200))}</span>${c.proof?`<span class="chq">${esc(c.proof)}</span>`:''}</span></label>`).join('')||'<div class="bl">Nothing left to resolve.</div>'}</div>
    <div class="netbar" id="rerr"></div>
    <div style="display:flex;gap:7px;margin-top:12px"><button class="cl" id="rgo" style="margin:0" disabled onclick="resolveThem()">Resolve on GitHub</button>
@@ -398,7 +403,7 @@ function board(){
       ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled</span>':''}${m.caught?`<span class="chip" style="background:#2b1a24;color:${spectre(m)?'#b9a6ff':'#ff7d92'}">${caughtBy(m)}</span>`:''}
       ${testOn(m)?`<span class="chip" style="background:#12302a;color:#7ddb8f">🧪 ${testOn(m).parked?'test parked':'testing '+clock(testOn(m).at)}</span>`:(m.tests||[]).length?`<span class="chip" style="background:#12302a;color:${TV2[m.tests.at(-1).verdict][1]}">🧪 ${TV2[m.tests.at(-1).verdict][0].toLowerCase()}</span>`:''}${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
       ${sel===m.id||cornered(m)||lastStand()&&alive(m)||(S.eng||{})[String(m.id)]==='hand'&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
-    + (chests().length?`<div class="exhl" style="margin:16px 0 6px">🧰 Old review comments (${chests().length})</div>`
+    + (chests().length?`<div class="exhl" style="margin:16px 0 6px">🧰 Old review comments (${chests().length})</div>${tally3()?`<div class="hintline" style="margin:0 0 6px">So far: ${tally3()}</div>`:''}`
         +(chests().some(canResolve)?`<button class="replay" onclick="openResolve()">✅ ${chests().filter(canResolve).length} settled. Resolve on GitHub…</button>`:'')
         +chests().map(c=>`<div class="fc chest" style="border-left-color:${c.state==='open'?CH[c.is][2]:'#e8b44a'}" onclick="if(!event.target.closest('button,a')&&fileIn(${jsq(c.file)}))go(${jsq(c.file)})">${chestCard(c)}
           <div class="mfile">▣ ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}</div></div>`).join(''):'')
@@ -513,8 +518,13 @@ function onward(){ const t=S.trail; if(!t) return '';
 async function goOn(){ onb.disabled=true; onb.textContent='Digging the way through…';
   const x=await send1('/next',{id:S.trail.id}); if(x.link){ location.href=x.link; return; }
   refuse(x.refused||'That did not work.'); renderDM(); }
-function knownBefore(){ const k=(S.campaign||{}).known||[]; if(!k.length) return '';
-  return `<details class="kn"><summary>📜 ${k.length} known from earlier chapters</summary>${k.map(f=>`<div><b style="color:${SEV[f.sev]}">${esc(f.name)}</b> ${esc(f.ttl)}
+const LASTK = {cleared:'cleared',dropped:'you let it go',open:'found, never posted'};
+function lastTime(){ const v=S.visit; if(!v) return '';
+  return `<div class="hintline" style="margin:0 0 6px">🔁 Visit ${v.n}. ${v.before.url?`<a href="${esc(v.before.url)}" target="_blank" rel="noopener">Your last review</a>`:'Your last review'} was at ${esc(v.before.sha)}. ${v.changed.length?`${v.changed.length} file${v.changed.length>1?'s have':' has'} changed since.`:'The PR itself has not changed.'}</div>`
+    +(v.known.length?`<details class="kn"><summary>📜 ${v.known.length} known from last time</summary>${v.known.map(k=>`<div><b style="color:${SEV[k.sev]}">${esc(k.name)}</b> ${esc(k.ttl)}
+      <span class="mfile">${LASTK[k.kind]} · ${esc(k.file.split('/').pop())}${k.again?' · its code has changed':''}</span></div>`).join('')}</details>`:''); }
+function knownBefore(){ const k=(S.campaign||{}).known||[]; if(!k.length) return lastTime();
+  return lastTime()+`<details class="kn"><summary>📜 ${k.length} known from earlier chapters</summary>${k.map(f=>`<div><b style="color:${SEV[f.sev]}">${esc(f.name)}</b> ${esc(f.ttl)}
     <span class="mfile">#${f.pr} · ${esc(f.file.split('/').pop())}${f.no?':'+f.no:''}${f.told?' · in its review':f.st==='slain'?' · confirmed, not posted':' · left open, not posted'}${(f.later||{}).v==='fixed'?` · fixed in #${f.later.pr}`:''}</span></div>`).join('')}</details>`; }
 function epilogue(){ const e=S.ending||{};
   return `<div class="av">🏁</div><div class="nar"><em>This delve is finished.</em>
@@ -693,11 +703,13 @@ async function send1(url,body){ try{
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const x=await r.json(); if(x.error) throw new Error(x.error); return x;
   }catch(e){ return {refused:'That did not go through ('+e.message+').'}; } }
+const allFixed = g => { const o=(S.chests||[]).filter(c=>c.ours); return !!S.visit&&o.length>0&&o.every(c=>c.state==='open'&&c.is!=='mimic')&&!g.slain.length&&!g.corn.length&&!g.up.length; };
+const FP = () => (S.chests||[]).filter(c=>c.state==='open'&&c.is==='spectre'&&!c.carried);
 async function openFinish(){
   const g={slain:[],corn:[],up:[],fled:[]};
-  (S.monsters||[]).forEach(m=>{ if((verdictOf(m)||{}).v==='banished') return; if(m.st==='slain') g.slain.push(m); else if(m.st==='fled') g.fled.push(m);
+  (S.monsters||[]).forEach(m=>{ if((verdictOf(m)||{}).v==='banished') return; if(m.st==='slain') g.slain.push(m); else if(m.st==='fled'){ if(!FP().some(c=>c.id===m.chest)) g.fled.push(m); }
     else (cornered(m)?g.corn:g.up).push(m); });
-  FIN={picks:new Set([...g.slain,...g.fled].map(m=>m.id)),tab:'review',busy:false};
+  FIN={picks:new Set([...[...g.slain,...g.fled].map(m=>m.id),...FP().map(c=>'c'+c.id)]),tab:'review',busy:false};
   const row=m=>`<label class="fr"><input type="checkbox" ${FIN.picks.has(m.id)?'checked':''}
       onchange="this.checked?FIN.picks.add(${m.id}):FIN.picks.delete(${m.id});preview()">
     <span>${m.st==='fled'?'':`<b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> `}${esc(m.ttl)}${m.st!=='fled'&&signersOf(m.id).hand==='auto'?' <span class="autot">🤖 signed on auto, have a look</span>':''}<span class="dbt" id="dbt${m.id}"></span></span></label>`;
@@ -712,10 +724,14 @@ async function openFinish(){
      ${part('⚖️ Cornered',g.corn,'Not everyone signed. Off unless you add them, and then they go in as questions.')}
      ${part('👾 Still standing',g.up,'Nobody settled these. Off unless you want to ask.')}
      ${part('🌫️ Checked and cleared',g.fled,'Not bugs. The review lists what was checked, and why it is fine.')}
+     ${FP().length?`<div class="exhl">👻 False positives caught (${FP().length})</div><div class="hintline" style="margin:0 0 4px">Other reviews that were wrong. The review tells the author there is nothing to fix.</div>
+       ${FP().map(c=>`<label class="fr"><input type="checkbox" checked onchange="this.checked?FIN.picks.add('c${c.id}'):FIN.picks.delete('c${c.id}');preview()">
+        <span><b>${esc(c.who)}</b> on ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}<span class="chq">${esc(c.said[0].text.slice(0,160))}</span></span></label>`).join('')}`:''}
      ${!g.slain.length&&!g.corn.length&&!g.up.length?'<div class="hintline">No findings. The review will say what was checked.</div>':''}
      ${d.length?`<div class="hintline">🌑 ${d.length} file${d.length>1?'s':''} nobody entered. The review names ${d.length>1?'them':'it'}.</div>`:''}
-     ${chests().some(canResolve)?`<button class="replay" style="margin-top:10px" onclick="openResolve()">✅ ${chests().filter(canResolve).length} old comments are settled. Resolve on GitHub…</button>`:''}
+     ${chests().some(canResolve)?`<button class="replay" style="margin-top:10px" onclick="openResolve()">✅ ${chests().filter(canResolve).length} settled. Resolve on GitHub…</button>`:''}
      ${chests().some(c=>c.state!=='open')?`<div class="hintline">🧰 Never opened: ${chests().filter(c=>c.state!=='open').map(c=>`${esc(c.who)} on <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.file.split('/').pop())}</a>`).join(', ')}. The review does not mention them.</div>`:''}
+     ${allFixed(g)?'<div class="dbar" style="background:#152219;border-color:var(--gr);color:var(--gr)"><span>✅ Everything you asked for last time is settled, and nothing new is standing. Ready to approve?</span></div>':''}
      <div class="exhl" style="margin-top:12px">In your words</div>
      <textarea id="fnotebox" class="atkbox" placeholder="Optional. Goes at the top." oninput="clearTimeout(FIN.t);FIN.t=setTimeout(preview,350)"></textarea>
    </div><div class="fprev">
@@ -734,7 +750,7 @@ async function openFinish(){
 function finTab(t){ FIN.tab=t; document.querySelectorAll('.ftabs .tg').forEach(b=>b.classList.toggle('on',b.dataset.t===t)); drawPreview(); }
 async function preview(){ const mine=FIN.n=(FIN.n||0)+1;
   const x=await send1('preview',{picks:[...FIN.picks],note:fnotebox.value});
-  if(mine!==FIN.n) return; if(x.refused) return finErr(x.refused); finErr(''); FIN.x=x; drawDoubts(); drawPreview(); }
+  if(mine!==FIN.n||!document.getElementById('fout')) return; if(x.refused) return finErr(x.refused); finErr(''); FIN.x=x; drawDoubts(); drawPreview(); }
 function drawDoubts(){ const d=FIN.x.disputed||{};
   Object.keys(d).forEach(id=>{ const el=document.getElementById('dbt'+id); if(el) el.innerHTML='⚠️ '+esc(d[id].join(' · ')); });
   Object.entries(FIN.x.unchecked||{}).forEach(([id,ns])=>{ const el=document.getElementById('dbt'+id); if(el&&!d[id]) el.innerHTML=`⏭️ Its file changes again in ${ns.map(n=>'#'+n).join(', ')}. Nobody has checked whether that fixes it.`; });
@@ -920,7 +936,7 @@ function shake(){ const a=document.querySelector('.app'); a.classList.add('shake
 function replayLast(){ const e=(S.log||[]).filter(x=>x.beat==='kill').pop();
   if(!e){ T('Nothing has been slain yet.'); return; } BEATS=BEATS.then(()=>playBeat(e)); }
 async function playBeat(e){
-  if(e.beat==='chest'){ beep('loot'); T(e.icon+' A chest is open.'); await sleep(900); return; }
+  if(e.beat==='chest'){ beep('loot'); T(e.wrong?`👻 False positive caught: ${e.wrong} was wrong!`:e.icon+' A chest is open.'); await sleep(900); return; }
   const m=mon(e.monster); if(!m) return;
   if(e.beat==='mimic'){ beep('hit'); shake(); T('🧰 That chest was a mimic!'); await sleep(1200); return; }
   if(e.beat==='ambush'){ beep('hit'); shake(); T(`🗡️ ${m.name} attacks ${nameOf(e.prey).n}!`); await sleep(1200); return; }
@@ -965,7 +981,7 @@ function renderAll(){
   if(cur) go(cur); board(); renderBag(); dlgR(); renderDM();
   // new log lines and combat beats arriving from the table
   const L=S.log||[];
-  if(lastLog===null) lastLog=L.length;          // opening the page is not news
+  if(lastLog===null||L.length<lastLog) lastLog=L.length;          // opening the page is not news
   if(L.length>lastLog){
     const fresh=L.slice(lastLog); lastLog=L.length;
     if(fresh.some(e=>e.who!=='hand')) beep('banter');

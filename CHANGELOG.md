@@ -8,6 +8,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.30.0] - 2026-12-23
+
+### Added
+
+- **Going back to a PR in The Delve.** Delve it again after the author pushed, and it
+  picks up from your last review. Before, it refused, or kept reviewing old code.
+  - Everything you asked for comes back to be checked, even what is marked resolved.
+  - Lines that are new since last time are marked, and the party starts there. It
+    compares the PR's own diff, so a rebase does not confuse it.
+  - What was cleared stays cleared unless its code changed.
+  - The review is a follow-up: what is fixed, what still applies, and what is new.
+  - `delve.py check` shows which finished PRs have moved, and what was resolved.
+- **Catching another reviewer's false positive pays like finding a bug in The Delve.**
+  It earns 20 EXP and a bigger item, also when the comment was taken for real first.
+- **The review tells the author which earlier comments do not hold up**, with what
+  rules them out, so nobody fixes what is not broken. You can untick each one.
+
+### Fixed
+
+- **Starting a delve works again.** In 1.29.0 `delve.py new` crashed every time.
+- **Whether an old review comment was ever right is checked properly in The Delve.**
+  The second teammate used to be told the first one's answer. Now they check blind,
+  and a chest opens only if both reach the same answer and point at the code.
+- A comment that was fought as a mimic and turned out wrong is now called a false
+  positive. It used to say only that it was not a problem any more.
+- The board shows how often each reviewer was right and wrong.
+
 ## [1.29.0] - 2026-12-23
 
 ### Added

@@ -52,7 +52,7 @@ async function load(){ try{ L=await (await fetch('/sessions',{cache:'no-store'})
         <span class="m" style="margin:0">${p.state==='done'?`${p.slain} slain`:p.state==='skipped'?'skipped':''}${p.url?` · <a href="${esc(p.url)}" target="_blank" rel="noopener">review</a>`:''}</span></li>`).join('')}</ol></div>`; }).join(''); }catch(e){}
   list.innerHTML=L.map((s,i)=>{ const done=s.status==='finished', e=s.ending||{};
     return `<div class="d ${esc(s.status)}"><div class="b"><a class="n" href="/d/${esc(s.id)}/">#${s.pr.number} ${esc(s.pr.title)}</a>
-      <div class="m">${esc(s.pr.repo)} · ${done?'finished':s.stage==='tavern'?'still in the tavern':(s.place?s.place.ic+' '+esc(s.place.n)+', ':'')+'round '+s.round+', '+(s.turn==='hand'?'your turn':'party acting')} · ${ago(s.at)}</div>
+      <div class="m">${esc(s.pr.repo)} · ${done?'finished':s.stage==='tavern'?'still in the tavern':(s.place?s.place.ic+' '+esc(s.place.n)+', ':'')+(s.visit>1?'visit '+s.visit+', ':'')+'round '+s.round+', '+(s.turn==='hand'?'your turn':'party acting')} · ${ago(s.at)}</div>
       <div class="m">💀 ${s.slain} slain · 👾 ${s.standing} standing · 🌫️ ${s.fled} fled · ${s.rooms-s.unexplored} of ${n(s.rooms,'file','files')} entered
       ${e.url?` · <a href="${esc(e.url)}" target="_blank" rel="noopener">review on GitHub</a>`:''}</div></div>
       <div class="a"><a class="${done?'':'go'}" href="/d/${esc(s.id)}/">${done?'View':'Open'}</a>

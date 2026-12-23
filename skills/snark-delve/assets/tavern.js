@@ -11,7 +11,7 @@ const LEVELS = {legendary:'👑 Legendary: the best, and it costs more', solid:'
 const tav = () => S.tavern || {};
 const recruit = id => tav().classes.find(c => c.id === id);
 const pools = () => tav().pools || {};
-const back = () => (((S.campaign||{}).carry||{}).party||[]).filter(p => p.id !== 'hand');
+const back = () => (((S.visit||{}).carry||(S.campaign||{}).carry||{}).party||[]).filter(p => p.id !== 'hand');
 const bestLevel = () => Object.keys(LEVELS).find(k => (pools()[k]||[]).length);
 /* [model, label, group], best first. Whatever somebody already plays on is on the list too. */
 const modelList = also => { const seen = new Map();
@@ -76,9 +76,13 @@ function notice(){
   const facts = `<ul class="tfacts"><li><b>${p.ic} ${esc(p.n)}</b>${p.files} file${p.files===1?'':'s'}, ${p.lines} real line${p.lines===1?'':'s'}</li>
     <li><b>${esc(r.author)}</b>wrote it</li><li><b>${esc(r.base)}</b>is where it lands</li>
     <li><b>${esc(tav().ci)}</b>says CI</li><li><b>${tav().threads==null?'?':tav().threads}</b>old comments to open</li></ul>`;
+  const v = S.visit, ours = (S.chests||[]).filter(c=>c.ours), k = v && {f:ours.filter(c=>c.said_fixed).length, n:v.changed.length};
+  const before = v ? `<h2>You have been here before</h2><p>Your last review was at ${esc(v.before.sha)}${v.before.url?`, <a href="${esc(v.before.url)}" target="_blank" rel="noopener">here</a>`:''}.
+    ${k.n?`${k.n} file${k.n>1?'s have':' has'} changed since.`:'The PR itself has not changed since, only the branch under it.'}
+    ${ours.length?`You asked for ${ours.length} thing${ours.length>1?'s':''}, and they say ${k.f===0?'nothing about fixing '+(ours.length>1?'them':'it'):k.f===ours.length?(ours.length>1?'all of them are':'it is')+' fixed':k.f+(k.f>1?' are':' is')+' fixed'}. We will see.`:''}</p>` : '';
   if(!q) return `<article class="paper wait"><h1>${esc(r.title)}</h1>${facts}
     <p class="dim">SnarkGirl is reading the notice. If this takes more than a minute or two, check on her in your terminal.</p></article>`;
-  return `<article class="paper"><div class="seal" aria-hidden="true">${p.ic}</div><h1>${esc(q.name)}</h1><div class="real">${esc(r.title)}</div>
+  return `<article class="paper"><div class="seal" aria-hidden="true">${p.ic}</div><h1>${esc(q.name)}</h1><div class="real">${esc(r.title)}</div>${before}
     <h2>What it is</h2><p>${esc(q.what)}</p><h2>What it’s for</h2><p>${esc(q.why)}</p>
     ${(q.goals||[]).length?`<h2>The author says it will</h2><ul class="goals">${q.goals.map(g=>`<li>${esc(g)}</li>`).join('')}</ul>`:''}
     ${facts}</article>

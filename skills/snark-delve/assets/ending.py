@@ -159,6 +159,8 @@ def report(st, note=''):
 
     out = ['# The Delve: PR #%s' % pr.get('number'), '',
            '%s (head `%s`, %d rounds)' % (prose(pr.get('title')), pr.get('sha'), st['round']), '']
+    if st['visit']:
+        out += ['Visit %d. The last one was at `%s`%s.' % (st['visit']['n'], st['visit']['before']['sha'], ': %s' % st['visit']['before']['url'] if st['visit']['before']['url'] else ''), '']
     played = ['%s (%s)' % (p['n'], p['model']) for p in st['party'] if p.get('model')]
     if played:
         out += ['Reviewed with %s.' % ', '.join(played), '']
@@ -175,7 +177,7 @@ def report(st, note=''):
     if any(c['state'] != 'gone' for c in st['chests']):
         out += ['## Old review comments (%d)' % sum(c['state'] != 'gone' for c in st['chests']), '']
         for c in st['chests']:
-            what = {'treasure': 'already fixed', 'spectre': 'was never true', 'mimic': 'still applies', 'empty': 'not a problem now',
+            what = {'treasure': 'already fixed', 'spectre': 'FALSE POSITIVE, %s was wrong' % unping(c['who']), 'mimic': 'still applies', 'moot': 'not a problem now', 'empty': 'not a problem now',
                     'scroll': {'keep': 'you still want it', 'drop': 'you let it go'}.get(c.get('choice'), 'yours to decide')}.get(c.get('is'), 'not checked')
             if c['state'] != 'gone':
                 out += ['- **%s%s** [%s](%s) on %s: %s %s' % (what, ', resolved' if c.get('resolved') else '', unping(c['who']), c['url'], where(c),
@@ -201,7 +203,26 @@ def on_a_changed_line(st, m):
 def default_picks(st):
     """What everyone signed, and what was cleared. Anything less certain goes on somebody's PR only if the player adds it."""
     g = groups(st)
-    return [m['id'] for m in g['slain'] + g['fled']]
+    return [m['id'] for m in g['slain'] + g['fled'] if not debunked(st, m)] + ['c%s' % c['id'] for c in false_positives(st)]
+
+
+def link(c):
+    return '[%s](%s)' % ('What the last review asked' if c.get('ours') else unping(c['who']) + '\u2019s comment', c['url'])
+
+
+def fixed_since(st):
+    """What the last review asked for, and somebody has seen to be fixed."""
+    return [c for c in st['chests'] if c.get('ours') and c['state'] == 'open' and c['is'] == 'treasure']
+
+
+def false_positives(st):
+    """Old review comments that were shown to be wrong. Worth telling the author, before somebody fixes what is not broken."""
+    return [c for c in st['chests'] if c['state'] == 'open' and c['is'] == 'spectre' and not c.get('carried')]
+
+
+def debunked(st, m):
+    """It is in the list of false positives already."""
+    return m['st'] == 'fled' and m.get('chest') is not None and B.need_chest(st, m['chest']) in false_positives(st)
 
 
 def disputed(st):
@@ -214,7 +235,7 @@ def review(st, picks=None, note='', event='COMMENT'):
         raise B.Refused('A review is one of: %s.' % ', '.join(EVENTS))
     picks = default_picks(st) if picks is None else picks
     g = groups(st)
-    known = {m['id'] for m in g['slain'] + g['cornered'] + g['standing'] + g['fled']}
+    known = {m['id'] for m in g['slain'] + g['cornered'] + g['standing'] + g['fled']} | {'c%s' % c['id'] for c in false_positives(st)}
     if not set(picks) <= known:
         raise B.Refused('Only findings still on the board can go in the review.')
 
@@ -238,6 +259,9 @@ def review(st, picks=None, note='', event='COMMENT'):
     bugs = sum(1 for m in chosen if m['st'] == 'slain')
     asks = len(chosen) - bugs
     say = lambda n, one, many: '%d %s' % (n, one if n == 1 else many)
+    if st['visit']:
+        v = st['visit']['before']
+        body += ['Follow-up to %s at `%s`.' % ('[the last review](%s)' % v['url'] if v['url'] else 'the last review', v['sha']), '']
     body += ['%s and %s.' % (say(bugs, 'confirmed issue', 'confirmed issues'),
                              say(asks, 'open question', 'open questions')), '']
     for m in chosen:
@@ -246,12 +270,18 @@ def review(st, picks=None, note='', event='COMMENT'):
                              'body': '\n'.join(write(m)).strip()})
         else:
             body += [where(m), ''] + write(m)
+    if fixed_since(st):
+        body += ['## Fixed since the last review', ''] + ['- %s %s: %s' % (outside(st, c['ask']), where(c), outside(st, c['proof'])) for c in fixed_since(st)] + ['']
     if old:                                # already said on the PR, so point at it instead of saying it twice
         body += ['## Earlier comments that still apply', '']
         for m, c in old:
-            body += ['- **%s%s** %s: [%s\u2019s comment](%s). %s' % ('' if m['st'] == 'slain' else 'Question: ', outside(st, m['ttl'], m), where(m),
-                                                                      unping(c['who']), c['url'], outside(st, m['why'], m))]
+            body += ['- **%s%s** %s: %s%s. %s' % ('' if m['st'] == 'slain' else 'Question: ', outside(st, m['ttl'], m), where(m),
+                                                              link(c), ', which is marked resolved' if c.get('said_fixed') else '', outside(st, m['why'], m))]
         body += ['']
+    wrong = [c for c in false_positives(st) if 'c%s' % c['id'] in picks]
+    if wrong:
+        body += ['## Earlier comments that do not hold up', '', 'Checked against the code, and there is nothing to fix.', '']
+        body += ['- %s on %s: %s' % (link(c), where(c), outside(st, c['proof'])) for c in wrong] + ['']
     if fixed:
         body += ['## Fixed later in this stack', '', 'Worth knowing if these PRs do not merge together.', '']
         body += ['- **%s** %s: fixed in #%d. %s' % (outside(st, m['ttl'], m), where(m), m['later']['pr'], outside(st, m['later']['why'], m))

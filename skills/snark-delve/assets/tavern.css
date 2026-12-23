@@ -63,6 +63,7 @@ box-shadow:0 16px 38px -14px #000,0 0 0 1px #a98a57;overflow-wrap:anywhere}
 .tcard blockquote{margin:15px 0 10px;font:italic 20px/1.4 var(--story);color:#ffe9c9}.tcard p{margin:0 0 12px;color:#d9c4a6;font:16.5px/1.45 var(--story)}
 .tstats{display:grid;gap:5px;margin-bottom:14px;font-size:12px}
 .tstats div{display:grid;grid-template-columns:48px 84px 22px 1fr;gap:9px;align-items:center;color:#b89d7d}
+.paper a{color:#7a3b12}
 .tstats i{height:6px;border-radius:3px;background:#170d06;overflow:hidden}.tstats u{display:block;height:100%;background:#8a6a48}
 .tstats em{font-style:normal}.tstats .top{color:#ffe9c9}.tstats .top u{background:var(--c)}
 .tcard .twhy{color:#ffcf7a}
