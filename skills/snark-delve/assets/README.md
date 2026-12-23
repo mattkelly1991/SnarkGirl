@@ -5,6 +5,7 @@ delve.py        sessions: new, list, resume, finish, remove, stop
 board.py        the rules: AP, turns, engage, rulings, damage, flee, slay
 cave.py         builds a starting board from mechanical facts only
 party.py        the seven classes, who suits a PR, and how big a place it is
+campaign.py     a stack of PRs: the order, and what one chapter hands to the next
 heroes.py       EXP and levels, worked out from finished boards
 table.py        one server for every delve; its docstring lists the endpoints
 dm.py           SnarkGirl's moves, through the same rules
@@ -28,6 +29,7 @@ Nothing is copied per session. Each delve is a folder in `~/.snarkgirl/delves`:
 <owner>-<repo>-<pr>/jobs/          one record and one output file per job
 <owner>-<repo>-<pr>/shots/         screenshots from tests
 setup/<owner>-<repo>.json          what a repo needs to run; never secrets
+campaigns/<id>.json                a stack, and what each finished chapter left behind
 heroes.json                        EXP per class and delve; outlives the delve
 reviews/<delve>-<sha>.md           saved reviews; these outlive the delve
 ```
@@ -47,7 +49,7 @@ lock, because the server and `dm.py` are separate processes.
 python dm.py wake                                   # block until the Hand acts
 python dm.py show                                   # the board, as text
 python dm.py add-monster monsters.json              # one object or a list
-python dm.py roll delver CODE Foo.cs                # perception check, from the head SHA
+python dm.py read delver Foo.cs Bar.cs              # the files they opened, for coverage
 python dm.py hit 4 1 --by hand --defence "..."      # the monster answers the Hand
 python dm.py hit 4 2 --by delver --say "..."        # a teammate lands evidence
 python dm.py flee 4 --by delver --why "..."         # proven not an issue

@@ -11,7 +11,7 @@ PROCESSES, so a threading lock alone loses writes; the lock file does not.
 
 Every mutation bumps `version`. Clients long-poll on it.
 """
-import contextlib, hashlib, json, os, re, threading, time
+import contextlib, json, os, re, threading, time
 
 import party as P
 
@@ -65,6 +65,7 @@ def blank(pr=None):
         'pr': pr or {}, 'rooms': [], 'files': {}, 'party': [], 'monsters': [],
         'items': {}, 'eng': {}, 'bouts': {}, 'verdicts': {}, 'sign': {},
         'log': [], 'actions': [], 'progress': [], 'visited': [], 'runs': [],
+        'campaign': None,                  # which one, what came before, what comes after; see campaign.py
         'mail': [],                        # what the Hand asked a teammate by name, unanswered
         'open': [],                        # raises and runs still waiting on SnarkGirl
     }
@@ -381,7 +382,7 @@ def _check(st, act, kind):
         who = [p.get('id') for p in picks]
         if len(set(who)) != len(who) or not set(who) <= set(P.BY_ID):
             raise Refused('Pick different people from the regulars.')
-        offered = {m['model'] for pool in st['tavern']['pools'].values() for m in pool}
+        offered = {m['model'] for pool in st['tavern']['pools'].values() for m in pool} | {p.get('model') for p in carried(st)}
         if not {p.get('model') for p in picks} <= offered:
             raise Refused('SnarkGirl does not have that model behind the bar.')
         return
@@ -499,6 +500,7 @@ def apply(st, act):
         st['party'] = P.assemble([(p['id'], p['model']) for p in act['party']])
         import heroes                  # it imports us, so not at the top
         heroes.outfit(st, act.pop('heroes', None) or {})
+        rejoin(st)
         st['stage'], st['level'] = 'delve', act.get('level')
         note(st, 'hand', 'Set out for the %s with %s.' % (st['place']['n'], ', '.join(
             p['n'] for p in st['party'] if p['id'] != 'hand')), icon='\U0001F6AA')
@@ -715,6 +717,50 @@ def amend(st, mid, because, **new):
     return m
 
 
+def carried(st):
+    """Who walked out of the last chapter."""
+    return ((st['campaign'] or {}).get('carry') or {}).get('party', [])
+
+
+def rejoin(st):
+    """Into the next chapter: the pack comes along, and a night's rest gives back half of everyone's HP."""
+    was = {p['id']: p for p in carried(st)}
+    for p in st['party']:
+        if 'hp' in was.get(p['id'], {}):
+            p['hp'] = min(p['hpmax'], max(0, was[p['id']]['hp']) + (p['hpmax'] + 1) // 2)
+    if was:
+        st['items'] = dict(json.loads(json.dumps(st['campaign']['carry']['items'])), **st['items'])
+        for it in st['items'].values():
+            if it.get('armor') and not member(st, it.get('worn')):
+                it['worn'] = 'hand'
+
+
+def later(st, mid, verdict, why, pr=None):
+    """Does a later PR in the stack already fix this? The author should hear that instead of the bug."""
+    m, c = need_monster(st, mid), st['campaign'] or {}
+    ahead = sorted({n for ns in c.get('later', {}).values() for n in ns})
+    if not c:
+        raise Refused('This delve is not part of a campaign.')
+    if verdict not in ('fixed', 'open'):
+        raise Refused('It is either fixed later, or still open.')
+    if verdict == 'fixed' and pr not in ahead:
+        raise Refused('Say which later PR fixes it: %s.' % (', '.join('#%d' % n for n in ahead) or 'there is none'))
+    if not str(why or '').strip():
+        raise Refused('Say what you saw there.')
+    for_the_author(st, why)
+    m['later'] = dict({'v': verdict, 'why': why}, **({'pr': pr} if verdict == 'fixed' else {}))
+    note(st, 'sg', '%s: %s' % ('%s is fixed later, in PR #%s' % (m['name'], pr) if verdict == 'fixed'
+                               else '%s is still there at the top of the stack' % m['name'], why), icon='\u23ed\ufe0f', monster=m['id'])
+    return m
+
+
+def unchecked(st, m):
+    """The later PRs that touch this finding's file, when nobody has looked yet whether one fixes it."""
+    if m['st'] == 'fled' or banished(st, m) or m.get('later'):
+        return []
+    return ((st['campaign'] or {}).get('later') or {}).get(m.get('file'), [])
+
+
 def testing(st, m):
     return next((o for o in st['open'] if o['kind'] == 'test' and str(o['monster']) == str(m['id'])), None)
 
@@ -897,46 +943,19 @@ def hand_back(st):
     return st
 
 
-# ---------------------------------------------------------------- dice
-def dc(st, room):
-    """How hard a room is to read: its size in this diff plus how churned it is."""
-    r = find_room(st, room)
-    if not r:
-        return 12
-    return 10 + min(5, (r.get('adds', 0) + r.get('dels', 0)) // 60) \
-              + min(5, r.get('commits', 0) // 5)
-
-
-def roll(st, who, stat, room, again=False):
-    """A perception check. Derived from the head SHA, so it cannot be fudged.
-
-    The stat contributes a D&D modifier, (stat - 10) // 2. Adding the raw stat
-    makes every check a foregone conclusion: 1 + 18 already beats most DCs.
-    `again` is a perk, once a delve. The second roll counts, better or worse.
-    """
+# ---------------------------------------------------------------- the party's own bookkeeping
+def read(st, who, files):
+    """The files a teammate really opened. This is what the review's coverage is counted from."""
     p = member(st, who)
     if not p or who == 'hand':
-        raise Refused('%s does not roll dice at this table.' % who)
-    stats = {k: int(v) for k, v in p['stats']}
-    stat = stat.upper()
-    if stat not in stats:
-        raise Refused('%s has no %s. Pick one of %s.' % (p['n'], stat, ', '.join(stats)))
-    r = find_room(st, room)
-    room = r['f'] if r else room
-    seed = '%s|%s|%s|%s' % (st['pr'].get('sha'), who, st['round'], room)
-    if again:
-        if not p.get('rerolls'):
-            raise Refused('%s has no second roll to use.' % p['n'])
-        p['rerolls'] -= 1
-        seed += '|again'
-    d = hashlib.sha256(seed.encode()).digest()[0] % 20 + 1
-    mod, target = (stats[stat] - 10) // 2, dc(st, room)
-    out = ('nat20' if d == 20 else 'nat1' if d == 1
-           else 'pass' if d + mod >= target else 'cramped')
-    p['roll'] = 'd20=%d %+d %s = %d vs DC %d, %s' % (d, mod, stat, d + mod, target, out)
-    visit(st, room)
-    return {'d20': d, 'mod': mod, 'total': d + mod, 'dc': target, 'result': out,
-            'seed': seed, 'text': p['roll']}
+        raise Refused('%s is not a teammate at this table.' % who)
+    rooms = [find_room(st, f) for f in files]
+    lost = [f for f, r in zip(files, rooms) if not r]
+    if lost:
+        raise Refused('Not one file of this PR, or more than one has that name: %s. Use the full path.' % ', '.join(lost))
+    for r in rooms:
+        visit(st, r['f'])
+    p['read'] = [r['short'] for r in rooms]
 
 
 def spend(st, who, n):

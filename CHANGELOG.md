@@ -8,18 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
-## [Unreleased]
+## [1.28.0] - 2026-12-22
 
 ### Added
 
+- **Campaigns: The Delve plays a whole stack of PRs as one adventure.** Each PR
+  is a chapter with its own review, and the finale looks at the whole stack at
+  once. The party, their HP and models, and the pack carry over.
+  - It finds the stack from any PR in it, and asks when the stack splits.
+    Delves you already finished count.
+  - What earlier chapters reported is not reported again.
+  - A bug that a later PR already fixes is marked that way in the review.
 - **EXP in The Delve, kept between delves.** You and each class level up,
   whichever model is playing them. It pays for being right: confirmed kills,
   refutations that hold, tests that settle something, and clearing your own
   finding. Finding something pays nothing by itself, and neither does Auto.
-- Levels bring small perks: a little more HP, one second roll per delve, and a
-  flask for you. Finished delves you still have count already.
+- Levels bring small perks: a little more HP, one more AP, and a flask for you. Finished delves you still have count already.
 - The lobby, the tavern and the character sheets show everyone's level, and
   `delve.py heroes` prints them.
+
+### Removed
+
+- **No more dice for teammates.** A bad roll made a good model read worse on
+  purpose. Briefs now say what a teammate is best at, and nothing about what they
+  are not. `dm.py read` records the files they opened, in place of `roll`.
 
 ## [1.27.0] - 2026-12-22
 

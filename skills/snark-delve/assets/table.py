@@ -14,6 +14,7 @@
   POST /d/<id>/act            one Hand action, through board.py's rules
   GET  /d/<id>/inbox?since=N  LONG POLL for SnarkGirl: until action id > N exists
   POST /d/<id>/call           bring SnarkGirl back to an empty table
+  POST /next                  {id} open a campaign's next chapter
   POST /d/<id>/preview        {picks, note, event} what finishing would produce
   POST /d/<id>/finish         {picks, note, post} the ending
 
@@ -25,6 +26,7 @@ from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board as B
+import campaign
 import crew
 import delve
 import ending
@@ -110,7 +112,7 @@ class H(http.server.BaseHTTPRequestHandler):
         quiet = time.time() - HEARD.get(sid, 0)
         out = dict(st, listening=quiet < 5, quiet=quiet, typing=crew.typing(sid))
         if 'status' in st:
-            out['heroes'] = heroes.everyone()
+            out['heroes'], out['trail'] = heroes.everyone(), campaign.trail_of(st)
             out['call'] = keeper.status(st, sid, quiet)
         return out
 
@@ -126,6 +128,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self._file('lobby.html')
             if path == '/sessions':
                 return self._json(delve.summaries())
+            if path == '/campaigns':
+                return self._json(campaign.trails())
             if path == '/heroes':
                 known = heroes.everyone()
                 return self._json([dict({k: c[k] for k in ('id', 'n', 'ic', 'col')}, **known[c['id']])
@@ -198,6 +202,8 @@ class H(http.server.BaseHTTPRequestHandler):
             if path == '/stop':
                 self._json({'ok': True})
                 return threading.Thread(target=self.server.shutdown, daemon=True).start()
+            if path == '/next':
+                return self._json({'link': '/d/%s/' % campaign.go_on(campaign.find(msg.get('id')))[0]})
             if path in ('/remove', '/reopen'):
                 sid = msg.get('id')
             if sid not in delve.ids():
@@ -229,7 +235,8 @@ class H(http.server.BaseHTTPRequestHandler):
                     'review': ending.review(st, msg.get('picks'), msg.get('note', ''),
                                             msg.get('event') or 'COMMENT'),
                     'picks': ending.default_picks(st),
-                    'disputed': ending.disputed(st)})
+                    'disputed': ending.disputed(st),
+                    'unchecked': {m['id']: B.unchecked(st, m) for m in st['monsters'] if B.unchecked(st, m)}})
             if path == 'finish':
                 done = ending.finish(sid, msg.get('picks'), msg.get('note', ''), msg.get('post'))
                 return self._json({'ok': True, 'ending': done,

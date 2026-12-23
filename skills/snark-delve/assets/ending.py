@@ -133,6 +133,9 @@ def report(st, note=''):
     def full(m):
         L = ['### %s: %s' % (SEV.get(m['sev'], m['sev']), prose(m['ttl'])), '',
              where(m), '', prose(m['why']), ''] + fenced(m.get('ev')) + argument(st, m)
+        if m.get('later'):
+            L += ['', '%s: %s' % ('Fixed later in the stack, in #%d' % m['later']['pr'] if m['later']['v'] == 'fixed'
+                                  else 'Still there at the top of the stack', prose(m['later']['why']))]
         if m['st'] == 'slain':
             L += ['', 'Signed by %s.' % ', '.join(
                 who.get(w, w) + (' (on auto)' if v == 'auto' else '') for w, v in st['sign'].get(str(m['id']), {}).items())
@@ -170,6 +173,8 @@ def report(st, note=''):
 # ---------------------------------------------------------------- the PR review
 def on_a_changed_line(st, m):
     """GitHub only takes inline comments on lines that are in the diff."""
+    if st['pr'].get('finale'):           # our diff is the whole stack, GitHub's is only the top PR
+        return False
     lines = st['files'].get(m.get('file'), {}).get('lines', [])
     i = m.get('line')
     return i is not None and i < len(lines) and lines[i]['t'] in ('add', 'ctx')
@@ -208,6 +213,8 @@ def review(st, picks=None, note='', event='COMMENT'):
     if note.strip():
         body += [unping(note.strip()), '']
     chosen = [m for m in g['slain'] + g['cornered'] + g['standing'] if m['id'] in picks]
+    fixed = [m for m in chosen if (m.get('later') or {}).get('v') == 'fixed']
+    chosen = [m for m in chosen if m not in fixed]
     bugs = sum(1 for m in chosen if m['st'] == 'slain')
     asks = len(chosen) - bugs
     say = lambda n, one, many: '%d %s' % (n, one if n == 1 else many)
@@ -219,6 +226,10 @@ def review(st, picks=None, note='', event='COMMENT'):
                              'body': '\n'.join(write(m)).strip()})
         else:
             body += [where(m), ''] + write(m)
+    if fixed:
+        body += ['## Fixed later in this stack', '', 'Worth knowing if these PRs do not merge together.', '']
+        body += ['- **%s** %s: fixed in #%d. %s' % (outside(st, m['ttl'], m), where(m), m['later']['pr'], outside(st, m['later']['why'], m))
+                 for m in fixed] + ['']
     fine = [m for m in g['fled'] if m['id'] in picks]
     if fine:
         body += ['## Checked and cleared', ''] + cleared(fine, lambda t: outside(st, t)) + ['']
@@ -275,8 +286,14 @@ def finish(sid, picks=None, note='', post=None):
         st['status'] = 'finished'
         st['actions'].append({'id': max([a['id'] for a in st['actions']] + [0]) + 1,
                               'kind': 'finish', 'saved': md, 'posted': url, 'at': time.time()})
-        st['ending'] = {'md': md, 'url': url, 'head': st['pr'].get('head'), 'at': time.time()}
+        st['ending'] = {'md': md, 'url': url, 'head': st['pr'].get('head'), 'at': time.time(),
+                        'told': (default_picks(st) if picks is None else picks) if post else old.get('told') if url else []}
+    import campaign
     import heroes
+    try:
+        campaign.record(sid, st)
+    except (OSError, ValueError, KeyError, TimeoutError):
+        pass                               # `next` can still be told to skip it
     try:
         got = heroes.bank(sid, st)
     except (OSError, ValueError, AttributeError, TypeError):      # it is posted and saved; EXP is not worth failing over

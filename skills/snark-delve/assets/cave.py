@@ -73,13 +73,13 @@ def parse_diff(text):
     return files, order
 
 
-def history(repo_dir, path, base=None):
+def history(repo_dir, path, base=None, below=None):
     """Scars only: how travelled the ground is, and what was fixed here BEFORE this PR.
 
     Excludes the PR's own commits — the worktree sits at the PR head, so a plain
     git log would hand the DM this PR's own messages back as 'history'.
     """
-    rev = ['origin/' + base] if base else []
+    rev = [below or 'origin/' + base] if below or base else []
     log = sh(['git', 'log', '--no-merges', '--format=%h%x09%an%x09%s', *rev, '--', path],
              cwd=repo_dir)
     rows = [l.split('\t', 2) for l in log.split('\n') if l.count('\t') >= 2]
@@ -100,8 +100,12 @@ def runs(worktree):
     return out
 
 
-def build(pr, repo, worktree):
-    """The starting board for a PR, and the terrain briefing for the DM."""
+def build(pr, repo, worktree, below=None, whole=None):
+    """The starting board for a PR, and the terrain briefing for the DM.
+
+    below: the ref this PR is stacked on, for its history. whole: a campaign, to
+    take every PR in it as one diff; `pr` is then the top one.
+    """
     R = ['--repo', repo]
     meta = json.loads(sh(['gh', 'pr', 'view', str(pr), *R, '--json',
                           'number,title,author,baseRefName,additions,deletions,'
@@ -113,12 +117,22 @@ def build(pr, repo, worktree):
         raise B.Refused('The PR moved while it was being fetched (%s, now %s). Try again.'
                         % (head[:9] or 'nothing', meta['headRefOid'][:9]))
 
-    files, order = parse_diff(sh(['gh', 'pr', 'diff', str(pr), *R]))
+    if whole:
+        subprocess.run(['git', 'fetch', 'origin', whole['base']], cwd=worktree, capture_output=True)
+        fork = sh(['git', 'merge-base', 'FETCH_HEAD', 'HEAD'], cwd=worktree).strip()
+        files, order = parse_diff(sh(['git', 'diff', '--no-ext-diff', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', fork, 'HEAD'],
+                                     cwd=worktree) if fork else '')
+        lines = [L['t'] for f in files.values() for L in f['lines']]
+        meta.update(title='The whole stack: %s' % ' > '.join('#%d' % p['number'] for p in whole['chapters']), baseRefName=whole['base'],
+                    additions=lines.count('add'), deletions=lines.count('del'), changedFiles=len(files),
+                    body='\n'.join('#%d %s' % (p['number'], p['title']) for p in whole['chapters']))
+    else:
+        files, order = parse_diff(sh(['gh', 'pr', 'diff', str(pr), *R]))
     if not files:
-        raise B.Refused('gh returned no diff. GitHub refuses very large ones.')
+        raise B.Refused('There is no diff to walk into. GitHub refuses very large ones.')
 
     # terrain the DM is allowed to know: scars, CI, threads, commit sequence
-    hist = {p: history(worktree, p, meta['baseRefName']) for p in order}
+    hist = {p: history(worktree, p, meta['baseRefName'], below) for p in order}
     rooms = [{'f': p, 'short': p.split('/')[-1], 'n': 0, 'commits': hist[p]['commits'],
               'adds': sum(1 for L in files[p]['lines'] if L['t'] == 'add'),
               'dels': sum(1 for L in files[p]['lines'] if L['t'] == 'del')} for p in order]
@@ -152,8 +166,7 @@ def build(pr, repo, worktree):
     say('\nROOMS by size:')
     for r in rooms:
         h = hist[r['f']]
-        say('  %-44s +%-5d -%-4d  DC %d  %d commits / %d authors' % (
-            r['short'], r['adds'], r['dels'], B.dc(st, r['f']), h['commits'], h['authors']))
+        say('  %-44s +%-5d -%-4d  %d commits / %d authors' % (r['short'], r['adds'], r['dels'], h['commits'], h['authors']))
         for f in h['fixes'][:2]:
             say('      scar: %s' % f)
     say('\nCOMMIT SEQUENCE:')

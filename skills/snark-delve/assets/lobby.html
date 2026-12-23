@@ -22,6 +22,9 @@ font:inherit;font-size:12.5px;cursor:pointer;text-decoration:none}
 .a .rm:hover{border-color:var(--red);color:var(--red)}
 .empty{border:1px dashed var(--line);border-radius:11px;padding:30px;text-align:center;color:var(--dim)}
 code{color:var(--cy)}
+.camp{background:var(--p);border:1px solid var(--line);border-left:3px solid #c9a6ff;border-radius:11px;padding:14px 16px;margin-bottom:10px}
+.camp ol{list-style:none;margin:10px 0 0;padding:0}.camp li{display:flex;gap:10px;align-items:baseline;padding:4px 0;color:var(--dim)}.camp li.now{color:var(--ink)}
+.camp li a{color:inherit}.camp li>span:first-child{width:22px;text-align:center;flex:none}.camp .t{flex:1;min-width:0;overflow-wrap:anywhere}
 #heroes{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}#heroes:not(:empty)::before{content:'Who you travel with';flex-basis:100%;font:600 20px var(--display);margin-top:24px}
 .he{background:var(--p);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:9px;padding:9px 13px;min-width:190px;flex:1 1 190px;max-width:270px}
 .he b{color:var(--c)}.he i{display:block;height:4px;border-radius:3px;background:#241d33;margin:7px 0 5px;overflow:hidden}.he u{display:block;height:100%;background:var(--c)}
@@ -30,7 +33,7 @@ code{color:var(--cy)}
 </style></head><body><main>
 <h1>🕯️ The De<b>l</b>ve</h1>
 <div class="sub">Start one by telling SnarkGirl <code>delve #1234</code>. To pick one back up with her at the table, tell her <code>resume #1234</code>.</div>
-<div id="err" role="alert"></div><div id="list"></div><div id="heroes"></div>
+<div id="err" role="alert"></div><div id="camps"></div><div id="list"></div><div id="heroes"></div>
 </main><script>
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const n=(k,one,many)=>k+' '+(k===1?one:many||one);
@@ -40,6 +43,13 @@ function ago(t){ const s=Date.now()/1000-t;
   return 'just now'; }
 async function load(){ try{ L=await (await fetch('/sessions',{cache:'no-store'})).json(); }
   catch(e){ err.textContent='The table server is closed. Ask SnarkGirl to resume a delve.'; return; }
+  try{ const C=await (await fetch('/campaigns',{cache:'no-store'})).json(), ic={done:'✅',skipped:'⏭️',open:'⚔️',ahead:'🌑'};
+    camps.innerHTML=C.map(c=>{ const now=c.parts.find(p=>p.now);
+      return `<div class="camp"><div class="d" style="all:unset;display:flex;gap:16px;align-items:center"><div class="b"><b>Campaign: ${n(c.parts.length-1,'PR','PRs')} in ${esc(c.repo)}</b>
+        <div class="m">${c.over?'finished':`${c.parts.filter(p=>p.state==='done').length} of ${c.parts.length} parts done`}</div></div>
+        <div class="a">${now?(now.link?`<a class="go" href="${esc(now.link)}">Go on</a>`:`<button class="go" onclick="onward(this,'${esc(c.id)}')">Open ${now.finale?'the finale':'#'+now.number}</button>`):''}</div></div>
+      <ol>${c.parts.map(p=>`<li class="${p.now?'now':''}"><span>${p.finale&&p.state==='ahead'?'🐲':ic[p.state]}</span><span class="t">${p.link?`<a href="${esc(p.link)}">`:''}${p.finale?'The finale: the whole stack at once':`#${p.number} ${esc(p.title)}`}${p.link?'</a>':''}</span>
+        <span class="m" style="margin:0">${p.state==='done'?`${p.slain} slain`:p.state==='skipped'?'skipped':''}${p.url?` · <a href="${esc(p.url)}" target="_blank" rel="noopener">review</a>`:''}</span></li>`).join('')}</ol></div>`; }).join(''); }catch(e){}
   list.innerHTML=L.map((s,i)=>{ const done=s.status==='finished', e=s.ending||{};
     return `<div class="d ${esc(s.status)}"><div class="b"><a class="n" href="/d/${esc(s.id)}/">#${s.pr.number} ${esc(s.pr.title)}</a>
       <div class="m">${esc(s.pr.repo)} · ${done?'finished':s.stage==='tavern'?'still in the tavern':(s.place?s.place.ic+' '+esc(s.place.n)+', ':'')+'round '+s.round+', '+(s.turn==='hand'?'your turn':'party acting')} · ${ago(s.at)}</div>
@@ -51,6 +61,10 @@ async function load(){ try{ L=await (await fetch('/sessions',{cache:'no-store'})
   try{ const H=await (await fetch('/heroes',{cache:'no-store'})).json();
     heroes.innerHTML=H.map(h=>`<div class="he" style="--c:${h.col}">${h.ic} <b>${esc(h.n)}</b> level ${h.lv}<i><u style="width:${(h.xp-h.floor)/(h.next-h.floor)*100}%"></u></i>
       <div class="m" style="margin:0">${esc(h.rank)} · ${h.xp}/${h.next} EXP · ${n(h.delves,'delve','delves')}</div></div>`).join(''); }catch(e){} }
+async function onward(b,id){ b.disabled=true; b.textContent='Digging the way through…'; err.textContent='';
+  try{ const r=await (await fetch('/next',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})})).json();
+    if(r.link){ location.href=r.link; return; } err.textContent=r.refused||r.error; }catch(e){ err.textContent='That did not go through: '+e.message; }
+  load(); }
 async function rm(i){ const s=L[i], open=s.status!=='finished';
   if(!confirm(`Remove the delve for #${s.pr.number}?\n\n`+(open?`It is not finished: ${s.slain} slain and ${s.standing} standing will be lost.\n`:'')
     +'This deletes its board and its worktree. Reviews you saved are kept.')) return;

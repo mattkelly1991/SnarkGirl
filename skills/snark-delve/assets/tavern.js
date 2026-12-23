@@ -12,8 +12,10 @@ const LEVELS = {quick:['🥉','Quick','Small, fast models. Fine for a tidy littl
 const tav = () => S.tavern || {};
 const recruit = id => tav().classes.find(c => c.id === id);
 const pools = () => tav().pools || {};
+const back = () => (((S.campaign||{}).carry||{}).party||[]).filter(p => p.id !== 'hand');
 const everyModel = () => { const seen = new Map();
-  Object.values(pools()).flat().forEach(m => seen.set(m.model, m.label)); return [...seen]; };
+  Object.values(pools()).flat().forEach(m => seen.set(m.model, m.label));
+  back().forEach(p => { const m = p.model || ''; if(!seen.has(m)) seen.set(m, m || 'Same as SnarkGirl'); }); return [...seen]; };
 const picked = id => TV.picks.find(p => p.id === id);
 const maxParty = () => tav().max;
 
@@ -22,6 +24,8 @@ function tavern(){
   document.body.classList.toggle('intavern', on);
   if(!on) return false;
   if(!TV.look) TV.look = tav().suggest[0].id;
+  if(!TV.met){ TV.met = true;            // the party from the last chapter is already at the table
+    TV.picks = back().map(p => ({id:p.id, model:p.model, own:true})); if(TV.picks.length) TV.look = TV.picks[0].id; }
   if(!TV.level && Object.keys(pools()).length) TV.level = pools().solid ? 'solid' : Object.keys(pools())[0];
   document.title = `#${S.pr.number} · The tavern`;
   // redraw only what changed, so an update never steals focus from the page
@@ -34,7 +38,7 @@ function tavern(){
     <header><a href="/" title="all your delves">🕯️ The De<b>l</b>ve</a>
       <nav>${['The notice','The level','The party'].map((t,i)=>`<button class="${i===TV.step?'on':''}" ${i&&!ready()?'disabled':''}
         ${i===TV.step?'aria-current="step"':''} onclick="tstep(${i})"><i>${i+1}</i>${t}</button>`).join('')}</nav>
-      <span class="tpr">#${S.pr.number} · ${esc(S.pr.repo||'')}</span></header>
+      <span class="tpr">${S.campaign?`${S.pr.finale?'The finale':`Chapter ${S.campaign.n} of ${S.campaign.of-1}`} · `:''}#${S.pr.number} · ${esc(S.pr.repo||'')}</span></header>
     <div class="tmain"><aside>${barkeep()}</aside><section>${[notice,level,partyPick][TV.step]()}</section></div>`;
   const q = document.getElementById('tq'); if(q){ q.value = typed; if(had) q.focus(); }
   scrollTo(0, y);
@@ -109,7 +113,7 @@ function partyPick(){
   return `<div class="tparty"><div class="tgrid">${tav().classes.map(x => { const inn = picked(x.id), b = best(x)[0];
       return `<button class="trec ${TV.look===x.id?'look':''} ${inn?'in':''}" style="--c:${x.col}" onclick="lookAt('${x.id}')" ondblclick="toggle('${x.id}')">
         <span class="tic">${x.ic}</span><b>${esc(x.n)}</b><span class="dim">${esc(x.tag)}${hero(x.id)?` · level ${hero(x.id).lv}`:''}</span>
-        <span class="tb">${b[0]} ${b[1]} · ⚡${x.ap}${x.hp?` · ♥${x.hp}`:''}</span>${inn?'<span class="tin">in your party</span>':''}</button>`; }).join('')}</div>
+        <span class="tb">${b[0]} ${b[1]} · ⚡${x.ap}${x.hp?` · ♥${x.hp}`:''}</span>${inn?`<span class="tin">${back().some(p=>p.id===x.id)?'came with you':'in your party'}</span>`:''}</button>`; }).join('')}</div>
     <article class="tcard" style="--c:${c.col}"><div class="th3"><span class="tic">${c.ic}</span><div><h1>${esc(c.n)}</h1><span class="dim">${esc(c.tag)} · ⚡ ${c.ap} action points${c.hp?` · ♥ ${c.hp} HP`:''}</span>${hero(c.id)?`<br><span class="dim">Level ${hero(c.id).lv} ${esc(hero(c.id).rank)} · ${hero(c.id).xp}/${hero(c.id).next} EXP · ${hero(c.id).delves} delve${hero(c.id).delves===1?'':'s'}</span>`:''}</div></div>
       <blockquote>“${esc(line)}”</blockquote>
       <p>${esc(c.blurb)}</p>
@@ -122,6 +126,7 @@ function partyPick(){
             `<option value="${i}" ${m[0]===x.model?'selected':''}>${esc(m[1])}</option>`).join('')}</select>
           <button class="tx2" aria-label="Send ${esc(r.n)} home" onclick="toggle('${r.id}')">✕</button></div>`; }).join('')
         || '<span class="dim">Nobody yet. Recruit someone, or let SnarkGirl pick.</span>'}
+      ${back().length?'<span class="dim">Everyone from the last chapter gets half their HP back. Your pack comes too.</span>':''}
       ${TV.picks.length===1?'<span class="dim">With only one, nobody can check their work but you.</span>':''}</div>
       <button class="tbig" ${TV.picks.length?'':'disabled'} onclick="depart()">Set out for the ${esc(S.place.n)}</button></footer>`;
 }

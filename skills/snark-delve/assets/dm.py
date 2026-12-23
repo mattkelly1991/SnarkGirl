@@ -6,7 +6,7 @@ which the browser is already long-polling on, so the board updates live.
 
     python dm.py wake                      # block until the Hand acts
     python dm.py -s 4671 wake              # say which delve, if several are open
-    python dm.py roll delver CODE Foo.cs   # a perception check, from the head SHA
+    python dm.py read delver Foo.cs Bar.cs # the files they really opened; coverage is counted from this
     python dm.py say delver "..." --one "..." --room Foo.cs --ap 2
     python dm.py quest quest.json          # the notice, and the models on offer
     python dm.py who                       # the party: lens, stats, model
@@ -30,6 +30,7 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py hand-back
     python dm.py show                      # --monster 4 numbers its exchanges
     python dm.py retract 4 2 --why "..."   # exchange 2 did not hold up; give the HP back
+    python dm.py later 4 fixed --pr 4696 --why "..."   # campaign: a later PR already fixes it. Or: later 4 open --why
     python dm.py park 4 --why "..."        # a test nobody here can run
     python dm.py amend 4 --ttl "..." --why "..." --because "..."   # the card was wrong; the review is written from it
     python dm.py amend 4 --cleared "..." --because "..."   # it fled, and the reason was badly put
@@ -46,6 +47,7 @@ import crew
 import delve
 import jobs
 import keeper
+import party
 
 
 def blob(v):
@@ -103,8 +105,7 @@ def wake(sid, once):
 
 
 def health(p):
-    return '' if 'hp' not in p else '  DOWN' if B.down(p) else '  HP %s/%s%s' % (
-        p['hp'], p['hpmax'], '  second roll left' if p.get('rerolls') else '')
+    return '' if 'hp' not in p else '  DOWN' if B.down(p) else '  HP %s/%s' % (p['hp'], p['hpmax'])
 
 
 def who(st):
@@ -113,7 +114,7 @@ def who(st):
         if p['id'] != 'hand':
             print('%s (%s)  model: %s  AP %s/%s%s\n  %s\n  lens: %s\n  voice: "%s"\n' % (
                 p['n'], p['id'], p.get('model') or "SnarkGirl's own", p['ap'], p['apmax'], health(p),
-                '  '.join('%s %s' % tuple(s) for s in p['stats']), p.get('lens', p['blurb']), p.get('intro', '')))
+                'best at ' + party.best(p), p.get('lens', p['blurb']), p.get('intro', '')))
             for x in st['mail']:
                 if x['to'] == p['id']:
                     print('  THE HAND ASKED THEM: %s\n' % x['text'])
@@ -133,6 +134,12 @@ def show(st, sid):
     if keeper.running(sid) and not keeper.ME:
         print('A CALLED-BACK SNARKGIRL HAS THE TABLE since %s. Wait for her, or `dm.py take-over`.' % keeper.since(sid))
     print('PR #%s %s' % (st['pr'].get('number'), st['pr'].get('title')))
+    if st['campaign']:
+        import campaign
+        print('CAMPAIGN %s, part %d of %d%s' % (st['campaign']['id'], st['campaign']['n'], st['campaign']['of'],
+                                                ': THE FINALE, the whole stack as one diff' if st['pr'].get('finale') else ''))
+        for f in st['campaign']['known']:
+            print('  known: ' + campaign.line(f))
     if st['stage'] == 'tavern':
         print('in the tavern. ' + ('waiting for the Hand to pick a party.' if st['quest']
                                    else 'the Hand is waiting for `dm.py quest`.'))
@@ -169,6 +176,10 @@ def show(st, sid):
     for m in B.live_monsters(st):
         if 'hp' in B.hand(st) and B.restless(st, m) and st['round'] + 1 - m.get('moved', st['round']) >= B.RESTLESS:
             print('  !! [id %s] %s goes for %s when this round ends, unless somebody deals with it' % (m['id'], m['name'], B.prey(st, m)))
+    for m in st['monsters']:
+        if B.unchecked(st, m):
+            print('  !! [id %s] %s: its file changes again in %s. Is it fixed there? `git show %s:%s`, then `later`' % (
+                m['id'], m['name'], ', '.join('PR #%d' % n for n in B.unchecked(st, m)), 'refs/snarkdelve/stack/%d' % B.unchecked(st, m)[-1], m['file']))
     for x in st['mail']:
         print('  !! %s owes the Hand an answer to: %s' % (x['to'], x['text'][:80]))
     for m in B.unheard(st):
@@ -197,11 +208,6 @@ def do_say(st, a):
     if a.who == 'sg':
         B.settle(st, a.re)
     return 'said.' + ''.join('\nstill open: #%d %s' % (o['id'], o['kind']) for o in st['open'])
-
-
-def do_roll(st, a):
-    r = B.roll(st, a.who, a.stat, a.room, a.again)
-    return '%s: %s\n  seed %s' % (a.who, r['text'], r['seed'])
 
 
 def do_add(st, a):
@@ -305,6 +311,7 @@ MOVES = {
     'park': lambda st, a: B.park(st, a.monster, a.why) or 'parked. It no longer holds up the turn.',
     'retract': lambda st, a: B.retract(st, a.monster, a.exchange, a.why) and 'withdrawn.',
     'amend': lambda st, a: B.amend(st, a.monster, a.because, ttl=a.ttl, why=a.why, ev=a.ev, sev=a.sev, cleared=a.cleared) and 'on the card.',
+    'later': lambda st, a: B.later(st, a.monster, a.verdict, a.why, a.pr) and 'noted.',
     'tested': do_tested,
     'howto': do_howto,
     'propose': do_propose,
@@ -315,7 +322,8 @@ MOVES = {
     'huddle': lambda st, a: B.huddle(st) and 'they are talking.',
     'take': lambda st, a: B.take(st, a.monster, a.who, a.stance, a.text) and 'heard.',
     'say': do_say,
-    'roll': do_roll,
+    'read': lambda st, a: B.read(st, a.who, a.files) or '%d of %d files entered.' % (
+        len(st['rooms']) - len(B.unexplored(st)), len(st['rooms'])),
     'add-monster': do_add,
     'hit': lambda st, a: B.damage(st, a.monster, a.n, a.by, a.text, a.defence) and hit_back(st, a),
     'flee': lambda st, a: B.flee(st, a.monster, a.by, a.why) and 'fled. No kill, no reward.',
@@ -334,9 +342,8 @@ def parser():
     w = sub.add_parser('wake', help='block until the Hand acts')
     w.add_argument('--once', action='store_true', help='make one 25s poll, then give up')
 
-    r = sub.add_parser('roll', help='a perception check')
-    r.add_argument('who'); r.add_argument('stat'); r.add_argument('room')
-    r.add_argument('--again', action='store_true', help='their second roll, if they have earned one; it replaces the first')
+    r = sub.add_parser('read', help='the files a teammate really opened')
+    r.add_argument('who'); r.add_argument('files', nargs='+')
 
     s = sub.add_parser('say'); s.add_argument('who'); s.add_argument('text')
     s.add_argument('--one', default=''); s.add_argument('--room', default='')
@@ -397,6 +404,9 @@ def parser():
     pk.add_argument('monster'); pk.add_argument('--why', required=True)
     rt = sub.add_parser('retract', help='withdraw an exchange that did not hold up, and give the HP back')
     rt.add_argument('monster'); rt.add_argument('exchange', type=int); rt.add_argument('--why', required=True)
+    la = sub.add_parser('later', help='in a campaign: does a later PR already fix it?')
+    la.add_argument('monster'); la.add_argument('verdict', choices=['fixed', 'open'])
+    la.add_argument('--pr', type=int); la.add_argument('--why', required=True, help='what you saw there, for the PR author')
     an = sub.add_parser('amend', help='correct a card, or say why it stands; the review is written from it')
     an.add_argument('monster'); an.add_argument('--because', required=True, help='what changed your mind, or why it stands')
     an.add_argument('--ttl', help='the finding in one line, for the PR author')

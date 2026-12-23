@@ -9,6 +9,7 @@ import urllib.error, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import board as B
+import campaign
 import cave
 import crew
 import delve
@@ -166,15 +167,22 @@ class Rules(unittest.TestCase):
         do(st, 'endturn')
         self.assertEqual(B.member(st, 'oracle')['ap'], 1)
 
-    def test_dice_are_repeatable_and_can_fail(self):
+    def test_coverage_is_what_they_really_read(self):
         st = table()
-        self.assertEqual(B.roll(st, 'oracle', 'HIST', 'Foo.cs'), B.roll(st, 'oracle', 'hist', F))
-        seen = set()
-        for r in range(1, 200):
-            st['round'] = r
-            seen.add(B.roll(st, 'oracle', 'HIST', F)['result'])
-        self.assertEqual(seen, {'nat1', 'cramped', 'pass', 'nat20'})
-        self.refused('does not roll', B.roll, st, 'hand', 'HANDS', F)
+        self.assertEqual(B.unexplored(st), ['src/Dark.cs'])
+        self.refused('Nope.cs', B.read, st, 'oracle', ['Dark.cs', 'Nope.cs'])
+        self.assertEqual(B.unexplored(st), ['src/Dark.cs'], 'all or nothing')
+        self.refused('not a teammate', B.read, st, 'hand', ['Dark.cs'])
+        B.read(st, 'oracle', ['Dark.cs'])
+        self.assertEqual((B.unexplored(st), B.member(st, 'oracle')['read']), ([], ['Dark.cs']))
+
+    def test_nobody_is_told_what_they_are_bad_at(self):
+        st = table()
+        st['pr']['worktree'] = '/x'
+        text = crew.brief(st, B.member(st, 'oracle'), 'go', False)
+        self.assertIn('best at HIST', text)
+        for stat in ('CODE', 'BLAST', 'DATA', 'WARD'):
+            self.assertNotIn(stat, text)
 
 
 class Huddle(unittest.TestCase):
@@ -785,7 +793,7 @@ class Sessions(Home):
         git(self.clone, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init')
         git(self.clone, 'reset', '-q', '--hard', 'HEAD~1')
         git(self.clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-        with mock.patch.object(cave, 'build', lambda n, r, t: (dict(table(), pr={'number': 7, 'title': 'T', 'repo': 'me/app', 'base': 'main',
+        with mock.patch.object(cave, 'build', lambda n, r, t, *a: (dict(table(), pr={'number': 7, 'title': 'T', 'repo': 'me/app', 'base': 'main',
                                                                                  'sha': self.head[:9], 'head': self.head}), 'TERRAIN')):
             sid, _ = delve.new(7, self.clone)
         st = B.load(delve.board_path(sid))
@@ -925,6 +933,205 @@ class Amend(unittest.TestCase):
         self.assertTrue(B.cornered(st['monsters'][0]))
 
 
+class Stacks(unittest.TestCase):
+    refused = Rules.refused
+
+    def prs(self, *pairs):
+        return [{'number': n, 'title': 'T%d' % n, 'headRefName': 'b%d' % n, 'baseRefName': 'b%d' % on if on else 'main'} for n, on in pairs]
+
+    def test_the_whole_stack_from_anywhere_in_it(self):
+        prs = self.prs((3, 2), (1, 0), (2, 1), (9, 0))
+        get = lambda *a, **k: [p['number'] for p in campaign.chain(prs, *a, **k)]
+        for n in (1, 2, 3):
+            self.assertEqual(get(n), [1, 2, 3])
+        self.assertEqual(get(9), [9])
+        self.assertEqual((get(2, lo=2), get(1, hi=2)), ([2, 3], [1, 2]))
+        self.refused('not in one stack', get, 9, hi=3)
+        self.refused('not open', get, 7)
+
+    def test_it_never_guesses_at_a_split(self):
+        prs = self.prs((1, 0), (2, 1), (3, 1), (4, 3))
+        self.refused('splits after #1: #2 T2, #3 T3', campaign.chain, prs, 1)
+        self.assertEqual([p['number'] for p in campaign.chain(prs, 1, hi=4)], [1, 3, 4])
+        self.assertEqual([p['number'] for p in campaign.chain(prs, 4)], [1, 3, 4])
+        self.assertEqual(len(campaign.chain(self.prs((1, 2), (2, 1)), 1)), 2, 'a loop ends')
+
+
+class Campaign(Home):
+    """Two PRs on top of each other, in a real git repo. Only GitHub is faked."""
+
+    def setUp(self):
+        super().setUp()
+        self.origin, self.clone = os.path.join(self.dir, 'origin'), os.path.join(self.dir, 'app')
+        os.makedirs(self.origin)
+        git(self.origin, 'init', '-q', '-b', 'main')
+        self.write('a.txt', 'one\n')
+        git(self.dir, 'clone', '-q', self.origin, self.clone)
+        self.heads = {}
+        for n, name, text in ((1, 'a.txt', 'one\ntwo\n'), (2, 'a.txt', 'one\nTWO\n'), (3, 'b.txt', 'b\n')):
+            git(self.origin, 'checkout', '-q', '-b', 'b%d' % n)
+            self.write(name, text)
+            self.heads[n] = git(self.origin, 'rev-parse', 'HEAD')
+            git(self.origin, 'update-ref', 'refs/pull/%d/head' % n, self.heads[n])
+        git(self.origin, 'checkout', '-q', 'main')
+        self.write('c.txt', 'main moved on\n')
+        base = lambda n: 'b%d' % (n - 1) if n > 1 else 'main'
+        real, realsh = delve.run, cave.sh
+
+        def fake(*c, **k):
+            if c[0] != 'gh':
+                return real(*c, **k)
+            return json.dumps({'nameWithOwner': 'Me/App'} if c[1] == 'repo' else [
+                {'number': n, 'title': 'T%d' % n, 'headRefName': 'b%d' % n, 'baseRefName': base(n)} for n in self.heads])
+
+        def sh(cmd, cwd=None):
+            if cmd[0] != 'gh':
+                return realsh(cmd, cwd)
+            n = int(cmd[3]) if cmd[1] == 'pr' else 0
+            if cmd[1:3] == ['pr', 'view']:
+                return json.dumps({'number': n, 'title': 'T%d' % n, 'author': {'login': 'x'}, 'baseRefName': base(n), 'additions': 1,
+                                   'deletions': 0, 'changedFiles': 1, 'headRefOid': self.heads[n], 'commits': []})
+            return git(self.origin, 'diff', '%s...%s' % (base(n), self.heads[n])) if cmd[1:3] == ['pr', 'diff'] else ''
+        for target, name, f in ((delve, 'run', fake), (cave, 'sh', sh)):
+            p = mock.patch.object(target, name, f)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def write(self, name, text):
+        with open(os.path.join(self.origin, name), 'w', newline='\n') as fh:
+            fh.write(text)
+        git(self.origin, 'add', '.')
+        git(self.origin, 'commit', '-q', '-m', 'x')
+
+    def refused(self, needle, fn, *a, **k):
+        with self.assertRaises(B.Refused) as e:
+            fn(*a, **k)
+        self.assertIn(needle, str(e.exception))
+
+    def set_out(self, sid, *who, **kw):
+        with B.transaction(delve.board_path(sid)) as st:
+            st['tavern']['pools'] = {'solid': [{'model': 'm', 'label': 'M'}]}
+            B.apply(st, {'kind': 'depart', 'party': [{'id': w, 'model': kw.get('model', 'm')} for w in who]})
+        return st
+
+    def test_from_the_first_chapter_to_the_finale(self):
+        c = campaign.start(2, self.clone)
+        self.assertEqual([p['number'] for p in c['chapters']], [1, 2, 3])
+        self.refused('already in the campaign', campaign.start, 3, self.clone)
+        one, brief = campaign.go_on(c)
+        self.assertIn('chapter 1 of 3', brief)
+        self.assertEqual(campaign.go_on(c), (one, None), 'pressing it twice is harmless')
+        self.set_out(one, 'ranger', 'oracle')
+        with B.transaction(delve.board_path(one)) as st:
+            self.assertEqual(st['campaign']['later'], {'a.txt': [2], 'b.txt': [3]})
+            for name, no in (('The Fixed One', 2), ('The Open One', 1)):
+                B.add_monster(st, monster(name=name, ttl=name[4:], file='a.txt', no=no, by='ranger'))
+            for m in st['monsters']:
+                m.update(st='slain', hp=0)
+            self.assertEqual(B.unchecked(st, st['monsters'][0]), [2])
+            self.refused('which later PR', B.later, st, 1, 'fixed', 'x', 9)
+            self.refused('Say it without', B.later, st, 1, 'fixed', 'the Hand saw it', 2)
+            B.later(st, 1, 'fixed', 'it is upper case there', 2)
+            B.later(st, 2, 'open', 'nothing touches it')
+            B.member(st, 'ranger')['hp'], B.member(st, 'oracle')['hp'] = 0, 4
+            st['items'] = {'p': {'n': 'Tonic', 'hp': 2, 'kind': 'potion', 'qty': 1}, 'a': {'n': 'Mail', 'armor': 1, 'worn': 'oracle', 'kind': 'accessory'}}
+        r = ending.review(B.load(delve.board_path(one)))
+        self.assertIn('fixed in #2. it is upper case there', r['body'])
+        self.assertIn('1 confirmed issue ', r['body'])
+        self.assertEqual([x['line'] for x in r['comments']], [1])
+        ending.finish(one)
+        delve.remove(one)                                         # what it left behind is safe
+
+        two, brief = campaign.go_on(campaign.load(c['id']))
+        self.assertEqual(two, 'me-app-2')
+        self.assertIn('Fixed One (confirmed there, not posted) (fixed in PR #2)', brief)
+        with open(os.path.join(delve.folder(two), 'terrain.txt'), encoding='utf-8') as fh:
+            self.assertIn(campaign.KNOWN, fh.read())
+        st = self.set_out(two, 'ranger', 'bard')
+        hp = {p['id']: p['hp'] for p in st['party']}
+        self.assertEqual(hp, {'ranger': 4, 'bard': 6, 'hand': 8}, 'half back; somebody new is fresh')
+        self.assertEqual((st['items']['p']['n'], st['items']['a']['worn']), ('Tonic', 'hand'))
+        self.assertIn(campaign.KNOWN, crew.brief(st, st['party'][0], 'go', False))
+        self.refused('already being played', campaign.go_on, c, skip=True)
+        ending.finish(two)
+
+        last, brief = campaign.go_on(c, skip=True)                # leaves #3 out
+        self.assertEqual(last, 'me-app-3-stack')
+        self.assertIn('CAMPAIGN: the finale', brief)
+        st = B.load(delve.board_path(last))
+        self.assertEqual(sorted(st['files']), ['a.txt', 'b.txt'], 'the whole stack, and nothing main did meanwhile')
+        self.set_out(last, 'ranger')
+        with B.transaction(delve.board_path(last)) as st:
+            B.add_monster(st, monster(file='a.txt', no=2, by='ranger'))
+            st['monsters'][0].update(st='slain', hp=0)
+        r = ending.review(B.load(delve.board_path(last)))
+        self.assertEqual(r['comments'], [], "GitHub's diff of the top PR is not this diff")
+        self.assertIn('it breaks', r['body'])
+        self.assertEqual(delve.new(3, self.clone)[0], 'me-app-3', 'the top PR can still have its own')
+        ending.finish(last)
+        c = campaign.load(c['id'])
+        self.assertIsNone(campaign.current(c))
+        with open(os.path.join(delve.home(), 'reviews', 'me-app-1-campaign.md'), encoding='utf-8') as fh:
+            md = fh.read()
+        for want in ('through 3 PRs', 'Fixed later, in #2', 'Skipped.', 'The whole stack together'):
+            self.assertIn(want, md)
+        self.refused('finished', campaign.go_on, c)
+        campaign.forget(c)
+        self.assertEqual(git(self.clone, 'for-each-ref', 'refs/snarkdelve/stack'), '')
+        self.assertIsNone(campaign.trail_of(B.load(delve.board_path(last))), 'its delves live on')
+
+    def test_a_delve_from_before_the_campaign_counts(self):
+        sid, _ = delve.new(1, self.clone)
+        self.set_out(sid, 'ranger')
+        with B.transaction(delve.board_path(sid)) as st:
+            for p in st['party']:
+                p.pop('hp'), p.pop('hpmax')                       # from before there was HP, too
+        c = campaign.start(1, self.clone)
+        self.assertEqual(campaign.go_on(c), (sid, None))
+        self.assertEqual(B.load(delve.board_path(sid))['campaign']['n'], 1, 'joined where it was')
+        campaign.forget(c)
+        ending.finish(sid)
+        c = campaign.start(1, self.clone)
+        self.assertEqual([t['state'] for t in campaign.trail(c)['parts']], ['done', 'ahead', 'ahead', 'ahead'])
+        two, _ = campaign.go_on(c)
+        st = self.set_out(two, 'ranger')
+        self.assertEqual(B.member(st, 'ranger')['hp'], 7)
+
+    def test_it_knows_what_the_author_was_told(self):
+        def told():
+            return [f['told'] for f in campaign.left_behind(B.load(path))['found']]
+        sid, _ = delve.new(1, self.clone)
+        path = delve.board_path(sid)
+        self.set_out(sid, 'ranger')
+        with B.transaction(path) as st:
+            for n in range(3):
+                B.add_monster(st, monster(name='M%d' % n, file='a.txt', no=2, by='ranger'))
+                st['monsters'][n]['hp'] = 0
+            st['monsters'][0]['st'] = 'slain'
+        ending.finish(sid)
+        self.assertEqual(told(), [False] * 3, 'saving is not telling')
+        delve.reopen(sid)
+        with mock.patch.object(ending, 'send', return_value='https://gh/1'):
+            ending.finish(sid, picks=[1, 2], post='COMMENT')
+        self.assertEqual(told(), [True, True, False])
+        delve.reopen(sid)
+        ending.finish(sid)
+        self.assertEqual(told(), [True, True, False], 'saving again does not take it back')
+        with B.transaction(path) as st:
+            del st['ending']['told']
+        self.assertEqual(told(), [True, False, False], 'from before it was written down')
+
+    def test_the_old_party_keeps_its_models(self):
+        c = campaign.start(1, self.clone)
+        one, _ = campaign.go_on(c)
+        self.set_out(one, 'ranger')
+        ending.finish(one)
+        two, _ = campaign.go_on(c)
+        with B.transaction(delve.board_path(two)) as st:
+            st['tavern']['pools'] = {'solid': [{'model': 'new', 'label': 'N'}]}
+            B.apply(st, {'kind': 'depart', 'party': [{'id': 'ranger', 'model': 'm'}]})
+
+
 class Heroes(Home):
     def board(self):
         st = table(sev='med')                                     # the oracle's, slain
@@ -1004,11 +1211,7 @@ class Heroes(Home):
         heroes.outfit(st, {'oracle': heroes.sheet(500), 'hand': heroes.sheet(150)})
         o, r, h = (B.member(st, w) for w in ('oracle', 'ranger', 'hand'))
         self.assertEqual(((o['hp'], o['rank']), r['hp'], h['hp'], st['items']['flask']['hp']), ((7, 'Veteran'), 7, 9, 2))
-        one, two = B.roll(st, 'oracle', 'HIST', F), B.roll(st, 'oracle', 'HIST', F, again=True)
-        self.assertNotEqual(one['seed'], two['seed'])
-        for who in ('oracle', 'ranger'):
-            with self.assertRaises(B.Refused):
-                B.roll(st, who, 'CODE', F, again=True)
+        self.assertEqual((o['ap'], o['apmax'], r['apmax']), (5, 5, 5))
 
 
 class Ending(Home):

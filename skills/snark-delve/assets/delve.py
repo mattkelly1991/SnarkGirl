@@ -4,6 +4,8 @@
     python delve.py list
     python delve.py resume 4671                       # and print where we left off
     python delve.py resume 4671 --reopen              # keep playing a finished one
+    python delve.py campaign 3280 --clone D:/repo     # the whole stack that PR is in, as one adventure
+    python delve.py next                              # its next chapter; --skip leaves one out
     python delve.py heroes                            # what everyone has earned so far
     python delve.py finish 4671                       # save the review as markdown
     python delve.py finish 4671 --post COMMENT        # ...and post it to the PR
@@ -91,7 +93,7 @@ def ref_name(number):
     return 'refs/snarkdelve/pr%s' % number
 
 
-def new(pr, clone):
+def new(pr, clone, below=None, whole=None):
     import cave
     m = re.search(r'(?:/pull/|^#?)(\d+)', str(pr))
     if not m:
@@ -102,24 +104,25 @@ def new(pr, clone):
     url = re.search(r'github\.com/([^/]+/[^/]+)/pull/', str(pr))
     if url and url.group(1).lower() != repo.lower():
         raise B.Refused('That PR is in %s, but %s is a clone of %s.' % (url.group(1), clone, repo))
-    sid = ('%s-%d' % (repo.replace('/', '-'), number)).lower()
+    label = '%d-stack' % number if whole else str(number)       # the finale sits next to the top PR's own delve
+    sid = ('%s-%s' % (repo.replace('/', '-'), label)).lower()
     if os.path.exists(board_path(sid)):
         raise B.Refused('There is already a delve for #%d. Resume it, or remove it first.' % number)
-    tree = '%s-delve-%d' % (clone, number)
+    tree = '%s-delve-%s' % (clone, label)
     if os.path.exists(tree):
         raise B.Refused('%s already exists and is not mine to reuse.' % tree)
 
-    run('git', 'fetch', 'origin', '+pull/%d/head:%s' % (number, ref_name(number)), cwd=clone)
-    run('git', 'worktree', 'add', '--detach', tree, ref_name(number), cwd=clone)
+    run('git', 'fetch', 'origin', '+pull/%d/head:%s' % (number, ref_name(label)), cwd=clone)
+    run('git', 'worktree', 'add', '--detach', tree, ref_name(label), cwd=clone)
     try:
-        st, brief = cave.build(number, repo, tree)
-        st['pr'].update(clone=clone, worktree=tree)
+        st, brief = cave.build(number, repo, tree, below, whole)
+        st['pr'].update(clone=clone, worktree=tree, ref=label, finale=bool(whole))
         os.makedirs(folder(sid), exist_ok=True)
         with open(os.path.join(folder(sid), 'terrain.txt'), 'w', encoding='utf-8') as fh:
             fh.write(brief)
         B.save(board_path(sid), st)
     except BaseException:
-        drop_tree(clone, tree, number, force=True)      # do not leave half a delve behind
+        drop_tree(clone, tree, label, force=True)       # do not leave half a delve behind
         raise
     return sid, brief
 
@@ -196,7 +199,7 @@ def remove(sid, force=False):
     for r in going:
         jobs.stop(r)
     if os.path.isdir(pr['clone']):
-        drop_tree(pr['clone'], pr['worktree'], pr['number'], force)
+        drop_tree(pr['clone'], pr['worktree'], pr.get('ref', pr['number']), force)
     B._retry(lambda: shutil.rmtree(folder(sid)))
 
 
@@ -281,6 +284,12 @@ def main():
     n = sub.add_parser('new'); n.add_argument('pr'); n.add_argument('--clone', default='.')
     sub.add_parser('list')
     sub.add_parser('heroes')
+    c = sub.add_parser('campaign', help='a stack of PRs; shows it if there is one already')
+    c.add_argument('pr', nargs='?'); c.add_argument('--clone', default='.')
+    c.add_argument('--from', dest='lo', type=int, help='the first PR to include'); c.add_argument('--to', dest='hi', type=int, help='the last one')
+    c.add_argument('--forget', action='store_true', help='drop the campaign; its delves stay')
+    x = sub.add_parser('next', help='open the next chapter'); x.add_argument('campaign', nargs='?')
+    x.add_argument('--skip', action='store_true', help='leave the current one out')
     r = sub.add_parser('resume'); r.add_argument('delve', nargs='?')
     r.add_argument('--reopen', action='store_true')
     f = sub.add_parser('finish'); f.add_argument('delve', nargs='?')
@@ -294,6 +303,38 @@ def main():
             sid, brief = new(a.pr, a.clone)
             serve()
             print(brief)
+            print('\nboard: %s/d/%s/' % (BASE, sid))
+            try:
+                import campaign
+                pr = B.load(board_path(sid))['pr']
+                more = campaign.stack(pr['repo'], pr['number'])
+                if len(more) > 1:
+                    print('NOTE: this PR is in a stack: %s. Offer the player a campaign.' % ' > '.join('#%d' % p['number'] for p in more))
+            except B.Refused as e:
+                if 'splits' in str(e):
+                    print('NOTE: this PR is in a stack. Offer the player a campaign. %s' % e)
+            except (ValueError, KeyError):
+                pass
+        elif a.cmd == 'campaign':
+            import campaign
+            number = int(a.pr.lstrip('#')) if a.pr and a.pr.lstrip('#').isdigit() else None
+            if a.pr and number is None:
+                raise B.Refused('"%s" is not a PR number.' % a.pr)
+            old = [i for i in campaign.ids() if number in [p['number'] for p in campaign.load(i)['chapters']]] if number else []
+            if a.forget or old or not number:
+                got = campaign.find(number)
+                if a.forget:
+                    campaign.forget(got)
+                    return print('%s is forgotten. Its delves are still here.' % got['id'])
+            else:
+                got = campaign.start(number, a.clone, a.lo, a.hi)
+            campaign.tell(got)
+            print('`delve.py next` opens the next chapter.' if campaign.current(got) else 'All done. %s' % campaign.write_up(got))
+        elif a.cmd == 'next':
+            import campaign
+            sid, brief = campaign.go_on(campaign.find(a.campaign), a.skip)
+            serve()
+            print(brief or 'It is open already. `delve.py resume %s`' % sid)
             print('\nboard: %s/d/%s/' % (BASE, sid))
         elif a.cmd == 'list':
             print_list()

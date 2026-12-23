@@ -39,6 +39,7 @@ All of it goes through `delve.py`, run straight from this skill's `assets/` fold
 | "keep playing" one that was finished | `python delve.py resume 1234 --reopen` |
 | "finish it" | `python delve.py finish 1234` — see [The ending](#the-ending) |
 | "get rid of #1234" | `python delve.py remove 1234` |
+| "do the whole stack", "campaign for #1234" | `python delve.py campaign 1234 --clone <their clone>`, then `next`. See [Campaigns](#campaigns) |
 
 `new` and `resume` start the table server if it is not running and print the board's link. One server hosts every delve, and `http://127.0.0.1:8744/` is the lobby, where the user can open or remove any of them. If `new` says there is already a delve for that PR, offer to resume it.
 
@@ -154,7 +155,7 @@ The Hand, plus one to four teammates from seven regulars. Each is the best at ex
 
 They are defined in `assets/party.py`: stats, lens and introduction. Adding a regular means adding them there, giving them a stat of their own, and scoring them in `suggest()`.
 
-**Stats, not blindness.** An early version walled each class off from information it "shouldn't" have. It made the fog of war real and the teammates artificially stupid. In D&D the rogue *can* swing a sword — he is just bad at it. Everyone can read everything; stats decide what they notice and how well they roll.
+**Stats are for picking a party, not for holding anyone back.** Everyone can read everything, and everyone plays as well as they can. A brief names what they are best at, as a place to start. Never tell a teammate they are bad at something, limit how deep they may look, or make them miss what they saw. There used to be dice for that. They made good models read worse, so they are gone.
 
 ### The Hand's three monopolies
 
@@ -176,7 +177,7 @@ The one exception is **🙋 Ask for help**, available only mid-fight. It names a
 
 The party used to go one at a time, because going all at once killed the best part: them catching each other's mistakes. But one at a time was slow, and only the last to move had heard everybody. Two beats fix both.
 
-**1. Scatter.** Launch the whole party **in one message, in parallel**. Each gets their entry from `dm.py who`, their roll, AP, the board as it stood at the start of the round, anything the Hand asked them, and nothing about what the others are doing. Put each finding on the board as it comes back (`add-monster`, `hit`, `say`), so the player watches them land.
+**1. Scatter.** Launch the whole party **in one message, in parallel**. Each gets their entry from `dm.py who`, AP, the board as it stood at the start of the round, anything the Hand asked them, and nothing about what the others are doing. Ask each for the files they opened, and record them with `dm.py read <who> Foo.cs Bar.cs`: the review's coverage is counted from that, so only what they really read. Put each finding on the board as it comes back (`add-monster`, `hit`, `say`), so the player watches them land.
 
 **2. Huddle.** When everyone is back, run `dm.py huddle`, then send **every teammate everything the others just found, in parallel**. Continue the same agents so they keep what they have read; if the host cannot resume an agent, start a new one with its own scatter notes pasted in. Each one answers every finding that is not theirs:
 
@@ -209,7 +210,7 @@ Takes are free. Ask for refutations first: agreeing is easy and worth less. Then
   python crew.py -s 1234 scatter.md trickster ranger
   ```
 
-  It adds each one's lens, stats, roll and voice, waits for everybody, and prints what they said. If the brief asks for JSON and somebody stops without it, it sends them back once for the report.
+  It adds each one's lens, strengths and voice, waits for everybody, and prints what they said. If the brief asks for JSON and somebody stops without it, it sends them back once for the report.
 
   **They do not need your terminal.** Each turn is a job of its own. If the command dies, `python crew.py -s 1234 --collect` waits for them and prints their reports. Never send someone out again before checking.
 
@@ -218,24 +219,6 @@ Takes are free. Ask for refutations first: agreeing is easy and worth less. Then
 - **No Copilot on this machine?** Use your agent tool for everyone, and recast models you cannot reach.
 
 Keep the lanes honest, because the player is watching them: `dm.py progress "<doing what>" --who <id>` when each starts, and `--done` when each returns.
-
----
-
-## Dice
-
-Dice are derived from the PR head SHA, so they are **verifiable and un-fudgeable**:
-
-```python
-d20 = sha256(f"{head_sha}|{who}|{round}|{room}").digest()[0] % 20 + 1
-```
-
-```bash
-python dm.py roll delver CODE StripeEventFunctions.cs     # never roll by hand
-```
-
-A roll is a **perception check**, not a correctness check: `d20 + modifier vs the room's DC`. The modifier is `(stat - 10) // 2`, so CODE 17 is +3. DC runs 10 to 20, from the room's size in this diff plus its commit history. Adding the raw stat was the original design and it made the dice theatre: 1 + 18 beat every DC on the board. **A bad roll (`cramped`) never makes a teammate lie.** It costs *depth* — a cramped single look instead of a thorough one, and an explicit "I'd need another turn for X". A nat 20 means they see something nobody expected, including themselves.
-
-Crits are real. In testing a natural 20 produced the single best finding of two PRs — and the same turn killed the finder's own earlier claim.
 
 ---
 
@@ -286,7 +269,7 @@ Finishing a delve pays EXP to the Hand and to each class, **whichever model was 
 | Clearing your own finding | 5 |
 | Still standing at the end | 10 |
 
-**Finding something pays nothing by itself**, and neither does anything you played for the Hand on Auto. Levels come at 50, 150, 300, 500 and so on. Levels 2, 5 and 8 give one more HP. From level 3 a teammate has one second roll per delve (`dm.py roll ranger BLAST Foo.cs --again`, which counts even if it is worse), and the Hand starts with a flask that heals 2.
+**Finding something pays nothing by itself**, and neither does anything you played for the Hand on Auto. Levels come at 50, 150, 300, 500 and so on. Levels 2, 5 and 8 give one more HP. From level 3 a teammate has one more AP, and the Hand starts with a flask that heals 2.
 
 **Never mention EXP in a brief, and never weigh it when you rule.** A teammate who knows what a kill pays has a reason to want one. Finishing the same PR twice pays once.
 
@@ -499,6 +482,36 @@ Learned by breaking. Do not relearn them.
 
 ---
 
+## Campaigns
+
+A stack of PRs is one adventure. **Each PR is a chapter**, bottom to top, and each chapter is an ordinary delve with its own review. After the last one comes **the finale**: the whole stack as one diff.
+
+```bash
+python delve.py campaign 3280 --clone <their clone>   # finds the stack from any PR in it, and shows where you are
+python delve.py next                                  # opens the next chapter; run it again to find the open one
+python delve.py next --skip                           # leave one out
+```
+
+`new` says so when a PR is part of a stack: offer the campaign, and let the player choose. If the stack splits, it refuses to guess: ask which branch they want and pass `--to <the last PR>`. `--from` starts higher up. For a very long stack, say how many chapters that is before you start. A delve they already finished counts as its chapter.
+
+- **When a chapter finishes, run `next` straight away**, write the notice for the new one, and arm `wake` on it. The player also has a button for it, so it may already be open.
+- **The party comes along**, with half their HP back, even whoever went down. So do the pack, levels and models. It is still a tavern: the player can swap people.
+- **Do not report a thing twice.** `show`, the briefing and every teammate's brief list what earlier chapters found, and whether it was posted. Raise one again only if this PR makes it worse, or settles one that was left open.
+- **Look up the stack before you tell somebody about a bug.** A later PR may already fix it. `show` names the findings whose file changes again further up, and the command to look. Then record what you saw, for the author:
+
+  ```bash
+  python dm.py later 4 fixed --pr 4696 --why "The null check is added in ResolvePart."
+  python dm.py later 4 open --why "The later change is in another method."
+  ```
+
+  A finding that is fixed later goes in the review as one line under "Fixed later in this stack", and not as a comment on the code. Do this before the player finishes: Finish marks the ones nobody checked.
+- **The finale is only for what no single PR shows**: two chapters that disagree, something added in one and dropped in another, an order that breaks if they merge one at a time. Its review goes on the top PR, all in the body.
+- Every review is still posted by the player's own click, one PR at a time. When the finale is done, a summary of the whole campaign is saved next to the reviews.
+
+`python delve.py campaign 3280 --forget` drops the campaign and keeps its delves.
+
+---
+
 ## The ending
 
 A delve is over when the user says so. When nothing is standing and every room has been entered, the strip says **the cave is clear** (or the cellar, or the lair) and the 🏁 Finish button lights up. That is a suggestion; they can finish at any point.
@@ -520,7 +533,7 @@ What goes in the review:
 - **Fled** → listed as checked and cleared, unless the user unticks it. *"We looked and it's fine"* is worth as much to an author as a defect.
 - **Banished** → never posted. It is only in the user's own file.
 - A finding on a changed line becomes an inline comment there. Anything else goes in the body.
-- Files nobody entered are named as **unexplored**. A room counts as entered when it was rolled for, raised on, reported from (`say --room`) or holds a monster.
+- Files nobody entered are named as **unexplored**. A room counts as entered when a teammate read it (`dm.py read`, or `say --room`), the player raised something on it, or it holds a monster.
 
 **Finish is the only way to post a review.** If its text is wrong, fix the cards with `amend`. Never write a second review or offer your own post button for one: the player ends up with two ways to finish and no idea which is right.
 

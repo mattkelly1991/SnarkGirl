@@ -1,7 +1,8 @@
 """The Delve — who can come along, and where the PR takes you.
 
 Seven classes, seven stats, and each class is the best at exactly one of them.
-Everyone has every stat: a low one means they are bad at it, not blind to it.
+Stats say who to send, never who to hold back: a teammate is told what they are
+best at, and nothing about what they are not.
 
 suggest() and place() work from mechanical facts (paths, sizes, history). They
 say who would find the ground familiar, never what is wrong with the code.
@@ -18,7 +19,7 @@ MEANS = {'CODE': 'logic, line by line', 'BLAST': 'what a change breaks elsewhere
 
 def _c(id, n, ic, col, tag, ap, hp, stats, blurb, lens, intro):
     return {'id': id, 'n': n, 'ic': ic, 'col': col, 'tag': tag, 'ap': ap, 'apmax': ap, 'hp': hp, 'hpmax': hp,
-            'stats': [[k, v] for k, v in zip(STATS, stats)], 'roll': 'not yet rolled',
+            'stats': [[k, v] for k, v in zip(STATS, stats)],
             'blurb': blurb, 'lens': lens, 'intro': intro}
 
 
@@ -69,8 +70,14 @@ CLASSES = [
 BY_ID = {c['id']: c for c in CLASSES}
 
 HAND = {'id': 'hand', 'n': 'You', 'ic': '✋', 'col': '#ff9f45', 'tag': 'the Hand',
-        'stats': [['HANDS', 20], ['TASTE', 20]], 'ap': 5, 'apmax': 5, 'hp': 8, 'hpmax': 8, 'roll': 'your turn',
+        'stats': [['HANDS', 20], ['TASTE', 20]], 'ap': 5, 'apmax': 5, 'hp': 8, 'hpmax': 8,
         'blurb': 'The only one who can run it, settle a wager, or rule on what ships.'}
+
+
+def best(p):
+    """Their strongest suit, and the next one."""
+    a, b = [k for k, _ in sorted(p['stats'], key=lambda s: -s[1])[:2]]
+    return '%s (%s), then %s (%s)' % (a, MEANS[a], b, MEANS[b])
 
 
 def assemble(picks):

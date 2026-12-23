@@ -25,7 +25,7 @@ KILL = {'low': 10, 'med': 20, 'high': 30}
 ASSIST, REFUTED, SETTLED, OWNED_UP, THERE = 5, 10, 10, 5, 10
 RANKS = [(1, 'Newcomer'), (3, 'Regular'), (5, 'Veteran'), (8, 'Legend')]
 HEART_AT = (2, 5, 8)             # one more HP at each
-KIT_AT = 3                       # a teammate gets a second roll once a delve; the Hand brings a draught
+KIT_AT = 3                       # a teammate gets one more AP, which is more time; the Hand brings a draught
 
 
 def level(xp):
@@ -168,4 +168,5 @@ def outfit(st, known):
                 st['items']['flask'] = {'n': 'Your Old Flask', 'ic': '\U0001F9C9', 'kind': 'potion', 'hp': 2,
                                         'use': 'Drink it for 2 HP. You never leave without it.', 'from': 'your own pocket'}
             else:
-                p['rerolls'] = 1
+                p['ap'] += 1
+                p['apmax'] += 1

@@ -174,7 +174,7 @@ function tipOn(e){ const el=e.currentTarget, k=el.dataset.k, id=el.dataset.id; l
        <span class="ti" style="color:${p.col}">${p.n}<span style="font-weight:400;font-size:10px;color:#6a5f84"> · ${p.tag}</span></span></div>
        <div class="wy">${esc(p.blurb)}</div>
        <div class="ev2">${(p.stats||[]).map(s=>s[0]+' '+s[1]).join('   ')}</div>
-       <div class="mt"><span>⚡ ${p.ap}/${p.apmax}</span><span>· 🎲 ${esc(p.roll||'')}</span><span>· ${n} standing</span></div>
+       <div class="mt"><span>⚡ ${p.ap}/${p.apmax}</span><span>· ${hearts(p)}</span><span>· ${n} standing</span></div>
        <div class="go2">click for their sheet</div>`; }
   else { const r=(S.rooms||[]).find(x=>x.f===id); if(!r) return;
     h=`<div class="th2"><span class="ti">▣ ${esc(r.short)}</span></div>
@@ -252,7 +252,7 @@ function anno(){
        <span style="opacity:.6">· click to expand</span></div>
       <div class="body"><div class="why">${esc(m.why)}</div><div class="ev">${esc(m.ev)}</div>
       ${m.cleared?`<div class="why">🌫️ ${esc(m.cleared)}</div>`:''}
-      ${amended(m)}${tests(m)}${takes(m)}${bouts(m,col)}
+      ${m.later?`<div class="why amd">⏭️ ${m.later.v==='fixed'?`Fixed later, in #${m.later.pr}`:'Still there at the top of the stack'}: ${esc(m.later.why)}</div>`:''}${amended(m)}${tests(m)}${takes(m)}${bouts(m,col)}
       <div class="btns">${btns(m)}</div></div>`;
     host.appendChild(d);
     const ln=document.getElementById('L'+m.line);
@@ -327,7 +327,7 @@ function board(){
   const ban=(S.monsters||[]).filter(m=>(verdictOf(m)||{}).v==='banished');
   const order=[...(S.monsters||[])].filter(m=>(verdictOf(m)||{}).v!=='banished')
     .sort((a,b)=>(alive(b)-alive(a))||((S.eng||{})[b.id]==='hand')-((S.eng||{})[a.id]==='hand')||(a.hp-b.hp));
-  document.getElementById('board').innerHTML = order.map(m=>{
+  document.getElementById('board').innerHTML = knownBefore()+order.map(m=>{
     const p=P()[m.by]||{ic:'?',n:m.by,col:'#888'}, col=alive(m)?SEV[m.sev]:'#8a8a8a', vd=verdictOf(m);
     const sg=Object.keys(signersOf(m.id)).length;
     return `<div class="fc ${m.st} ${sel===m.id?'sel':''}" style="border-left-color:${col}" onclick="refGo('m',${m.id})">
@@ -434,9 +434,24 @@ function tally(id){ const p=P()[id], g=S.ending.xp[id];
    ${LV(p)}<div style="margin-top:12px">${g.why.map(([n,t])=>`<div class="bl" style="margin:5px 0"><b style="color:var(--gold)">+${n}</b> ${esc(t)}</div>`).join('')}</div>
    <button class="cl" onclick="closeSheet()">close</button>`;
   ov.classList.add('on'); }
+/* ---- the campaign this delve is part of */
+const trail = () => { const t=S.trail; return !t ? '' : `<div class="trail">${t.parts.map((p,i)=>{
+    const tip=`${p.finale?'The finale':'#'+p.number} ${p.title}`, on=p.link===location.pathname, l=p.finale?'🐲':i+1;
+    return (i?'<i></i>':'')+(p.link&&!on?`<a class="${p.state}" href="${esc(p.link)}" title="${esc(tip)}">${l}</a>`:`<span class="${on?'here':p.state}" title="${esc(tip)}">${l}</span>`); }).join('')}</div>`; };
+function onward(){ const t=S.trail; if(!t) return '';
+  if(t.over) return '<div style="margin-top:8px"><em>The campaign is over.</em> You took the whole stack.</div>';
+  const p=t.parts.find(x=>x.now), n=p.finale?'the finale: the whole stack at once':`#${p.number} ${esc(p.title)}`;
+  return p.link===location.pathname ? '' : `<div style="margin-top:8px">Next is ${n}. ${p.link?`<a href="${esc(p.link)}">Go on</a>`
+    :`<button class="tg" id="onb" onclick="goOn()">Open the next chapter</button>`}</div>`; }
+async function goOn(){ onb.disabled=true; onb.textContent='Digging the way through…';
+  const x=await send1('/next',{id:S.trail.id}); if(x.link){ location.href=x.link; return; }
+  refuse(x.refused||'That did not work.'); renderDM(); }
+function knownBefore(){ const k=(S.campaign||{}).known||[]; if(!k.length) return '';
+  return `<details class="kn"><summary>📜 ${k.length} known from earlier chapters</summary>${k.map(f=>`<div><b style="color:${SEV[f.sev]}">${esc(f.name)}</b> ${esc(f.ttl)}
+    <span class="mfile">#${f.pr} · ${esc(f.file.split('/').pop())}${f.no?':'+f.no:''}${f.told?' · in its review':f.st==='slain'?' · confirmed, not posted':' · left open, not posted'}${(f.later||{}).v==='fixed'?` · fixed in #${f.later.pr}`:''}</span></div>`).join('')}</details>`; }
 function epilogue(){ const e=S.ending||{};
   return `<div class="av">🏁</div><div class="nar"><em>This delve is finished.</em>
-    ${e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">Open the review on GitHub</a> · `:''}Saved to <code>${esc(e.md)}</code>${spoils()}</div>
+    ${e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">Open the review on GitHub</a> · `:''}Saved to <code>${esc(e.md)}</code>${spoils()}${onward()}</div>
     <button class="tg" onclick="reopen()">keep playing</button>`; }
 async function reopen(){ await send1('/reopen',{id:location.pathname.split('/')[2]}); }
 function narrate(){
@@ -648,6 +663,7 @@ async function preview(){ const mine=FIN.n=(FIN.n||0)+1;
   if(mine!==FIN.n) return; if(x.refused) return finErr(x.refused); finErr(''); FIN.x=x; drawDoubts(); drawPreview(); }
 function drawDoubts(){ const d=FIN.x.disputed||{};
   Object.keys(d).forEach(id=>{ const el=document.getElementById('dbt'+id); if(el) el.innerHTML='⚠️ '+esc(d[id].join(' · ')); });
+  Object.entries(FIN.x.unchecked||{}).forEach(([id,ns])=>{ const el=document.getElementById('dbt'+id); if(el&&!d[id]) el.innerHTML=`⏭️ Its file changes again in ${ns.map(n=>'#'+n).join(', ')}. Nobody has checked whether that fixes it.`; });
   const on=Object.keys(d).filter(id=>FIN.picks.has(+id));
   fdbt.innerHTML=on.length?`<div class="dbar"><span>⚠️ ${on.length===1?'One ticked finding was':on.length+' ticked findings were'} argued against, and the card has not changed since. Posting would repeat the first version.</span>
     <button class="cl" onclick="askDoubts()">🕯️ Have SnarkGirl check</button></div>`:''; }
@@ -672,7 +688,7 @@ function sheet(id){ const p=P()[id]; if(!p) return; const mx=20;
    ${LV(p)}<div class="sg">${(p.stats||[]).map(s=>`<div><span class="k">${s[0]}</span>
     <span class="bar"><i style="width:${(+s[1]||0)/mx*100}%;background:${p.col}"></i></span>
     <span class="v" style="color:${p.col}">${s[1]}</span></div>`).join('')}</div>
-   <div class="bl">${esc(p.blurb)}</div>${p.id==='hand'?'':`<div class="rl">🧠 played by ${esc(p.model||'the same model as SnarkGirl')}</div>`}<div class="rl">🎲 ${esc(p.roll||'not yet rolled')}${p.rerolls?' · one second roll left':''}</div>
+   <div class="bl">${esc(p.blurb)}</div>${p.id==='hand'?'':`<div class="rl">🧠 played by ${esc(p.model||'the same model as SnarkGirl')}</div>`}${(p.read||[]).length?`<div class="rl">📖 last read ${esc(p.read.slice(0,6).join(', '))}${p.read.length>6?` and ${p.read.length-6} more`:''}</div>`:''}
    <button class="cl" onclick="closeSheet()">close</button>`;
   ov.classList.add('on'); }
 function closeSheet(){ ov.classList.remove('on'); }
@@ -821,7 +837,7 @@ async function playBeat(e){
 function renderAll(){
   if(!S) return;
   const pl=S.place; document.body.dataset.place=pl?pl.id:'';
-  wherep.hidden=!pl; if(pl) wherep.textContent=pl.ic+' '+pl.n;
+  wherep.hidden=!pl; if(pl) wherep.innerHTML=esc(pl.ic+' '+pl.n)+trail();
   if(tavern()) return;
   document.title=`#${S.pr.number} · The Delve`;
   hp.textContent=`#${S.pr.number} ${S.pr.title} · ${S.pr.author} · +${S.pr.adds}/-${S.pr.dels}`;
