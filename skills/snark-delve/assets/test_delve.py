@@ -296,18 +296,148 @@ class Auto(unittest.TestCase):
         B.slay(st, 1, 'sg')
         self.assertIn('The Hand (on auto)', ending.report(st))
 
-    def test_the_hand_can_take_over_and_she_cannot_go_on_forever(self):
-        st = table()
+    def test_only_the_hand_or_the_end_turns_it_off(self):
+        st = table(hp=3)
         do(st, 'auto', on=True)
-        for _ in range(B.AUTO_ROUNDS):
+        for _ in range(3):
             B.play(st, 'endturn')
             B.hand_back(st)
-        self.refused('Rest', B.play, st, 'endturn')
+            self.refused('Auto stays on', B.rest, st, 'I think I am done')
         do(st, 'auto', on=False)
         self.refused('took their turns back', B.play, st, 'endturn')
         do(st, 'auto', on=True)
-        B.rest(st, 'nothing left')
+        st['visited'] = [r['f'] for r in st['rooms']]
+        self.refused('Auto stays on', B.rest, st, 'something still stands')
+        st['monsters'][0]['hp'] = 0
+        B.rest(st, 'only a judgement call is left')
+        self.assertIsNone(st['auto'])
+        st = table()
+        do(st, 'auto', on=True)
+        B.hand(st)['hp'] = 0
+        B.rest(st, 'the last stand')
+
+
+class HitPoints(unittest.TestCase):
+    refused = Rules.refused
+
+    def hp(self, st, who):
+        return B.member(st, who)['hp']
+
+    def test_fighting_hurts_whoever_does_it_and_only_a_kill_pays(self):
+        st = table(sev='med')
+        do(st, 'engage', monster=1)
+        B.damage(st, 1, 0, 'hand', defence='it is guarded')
+        self.assertEqual((self.hp(st, 'hand'), st['bouts']['1'][0]['bite']), (6, 2), 'a defence that holds hurts too')
+        B.damage(st, 1, 2, 'ranger', 'boom')
+        self.assertEqual((self.hp(st, 'ranger'), self.hp(st, 'oracle')), (5, 5))
+        for w in ('oracle', 'sg'):
+            B.sign(st, 1, w)
+        st['turn'] = 'hand'
+        do(st, 'call', monster=1)
+        B.slay(st, 1, 'sg')
+        potion = next(iter(st['items'].values()))
+        self.assertEqual((potion['hp'], potion['kind']), (2, 'potion'))
+        st = table(sev='high')
+        do(st, 'engage', monster=1)
+        B.flee(st, 1, 'sg', 'the caller checks')
+        self.assertEqual((self.hp(st, 'hand'), st['items']), (5, {}), 'it fled, and it still hurts')
+
+    def test_items(self):
+        st = table()
+        st['items'] = {'p': {'n': 'Tonic', 'kind': 'potion', 'hp': 3}, 'a': {'n': 'Mail', 'kind': 'accessory', 'armor': 1, 'worn': 'hand'}}
+        self.refused('waste', do, st, 'item', item='p')
+        self.refused('nobody called', do, st, 'item', item='p', to='bard')
+        B.member(st, 'ranger')['hp'] = 0
+        do(st, 'item', item='p', to='ranger')
+        self.assertEqual((self.hp(st, 'ranger'), 'p' in st['items']), (3, False))
+        self.refused('Already wearing', do, st, 'item', item='a')
+        do(st, 'item', item='a', to='ranger')
+        m = st['monsters'][0]
+        self.assertEqual([B.hurt(st, 'ranger', 3, m), B.hurt(st, 'ranger', 1, m), B.hurt(st, 'hand', 3, m)], [2, 1, 3])
+        for bad in ({'n': 'x', 'hp': 9}, {'n': 'x', 'armor': 5}, {'n': 'x', 'ap': '2'}):
+            self.refused('', B.spoils, m, bad)
+
+    def test_a_monster_left_alone_attacks_whoever_found_it(self):
+        st = table()                                              # found by the oracle in round 1
+        for want in (5, 4, 3):
+            st['turn'] = 'hand'
+            do(st, 'endturn')
+            self.assertEqual(self.hp(st, 'oracle'), want)
+        B.damage(st, 1, 0, 'delver', 'what about this?', 'no')
+        st['turn'] = 'hand'
         do(st, 'endturn')
+        self.assertEqual(self.hp(st, 'oracle'), 3, 'somebody dealt with it')
+        for n in range(4):
+            B.add_monster(st, monster(name='Extra %d' % n))
+        st['round'] += 5
+        B.prowl(st)
+        self.assertEqual(self.hp(st, 'oracle'), 1, 'at most 2 in one round')
+
+    def test_a_fallen_teammate_does_not_hold_up_the_table(self):
+        st = table(sev='high')
+        do(st, 'say', text='hello?', to=['oracle'])
+        do(st, 'endturn')
+        B.add_monster(st, monster(name='Fresh', by='ranger'))
+        for who in ('oracle', 'delver'):
+            B.hurt(st, who, 99, st['monsters'][0])
+        self.assertFalse(B.last_stand(st), 'the ranger still stands')
+        self.refused('land it as sg', B.damage, st, 1, 1, 'oracle', 'one more')
+        B.hand_back(st)                                           # nobody else can weigh in, and the oracle cannot answer
+        st['monsters'][0]['hp'] = 0
+        for w in ('sg',):
+            B.sign(st, 1, w)
+        do(st, 'call', monster=1)
+        self.refused('still standing', B.slay, st, 1, 'sg')
+        B.sign(st, 1, 'ranger')
+        B.slay(st, 1, 'sg')
+
+    def test_the_last_stand(self):
+        st = table()
+        B.add_monster(st, monster(name='Other', hp=3))
+        B.member(st, 'hand')['hp'] = 1
+        do(st, 'engage', monster=1)
+        st['items'] = {'p': {'n': 'Tonic', 'kind': 'potion', 'hp': 2}}
+        B.damage(st, 1, 2, 'hand', defence='fair')
+        self.assertTrue(B.last_stand(st))
+        self.assertIn('last stand', st['log'][-1]['text'])
+        B.hand_back(st)
+        for kind, kw in (('endturn', {}), ('engage', {'monster': 2}), ('test', {'monster': 2}), ('raise', {'claim': 'x', 'file': F})):
+            self.refused('last stand', do, st, kind, **kw)
+        do(st, 'call', monster=1)
+        B.hand(st)['ap'] = 0
+        do(st, 'banish', monster=2, note='not worth it')
+        self.assertEqual(st['turn'], 'hand')
+        do(st, 'item', item='p')
+        self.assertFalse(B.last_stand(st), 'a potion turns it around')
+        do(st, 'endturn')
+        for p in st['party'][:-1]:
+            p['hp'] = 0
+        st['turn'] = 'hand'
+        self.assertTrue(B.last_stand(st), 'alone counts too')
+
+    def test_falling_as_the_round_ends_does_not_start_another(self):
+        st = table()
+        for p in st['party'][:2] + st['party'][-1:]:
+            p['hp'] = 1
+        st['monsters'][0].update(by='hand', moved=-5)
+        do(st, 'endturn')
+        self.assertEqual((B.last_stand(st), st['turn']), (True, 'hand'))
+
+    def test_a_delve_from_before_hp_goes_on_without_it(self):
+        st = table()
+        for p in st['party']:
+            del p['hp'], p['hpmax']
+        do(st, 'engage', monster=1)
+        B.damage(st, 1, 2, 'hand', defence='fair')
+        st['round'] += 9
+        B.prowl(st)
+        self.assertFalse(B.last_stand(st))
+        for w in ('oracle', 'sg'):
+            B.sign(st, 1, w)
+        st['turn'] = 'hand'
+        do(st, 'call', monster=1)
+        B.slay(st, 1, 'sg')
+        self.assertEqual(st['items'], {})
 
 
 class Testing(unittest.TestCase):

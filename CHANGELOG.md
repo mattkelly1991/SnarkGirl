@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.27.0] - 2026-12-22
+
+### Added
+
+- **Hit points in The Delve, so a delve ends.** Monsters hit back at whoever
+  fights them, harder when they are more severe. Damage stays when a monster
+  flees, and only a kill drops something: healing, AP or armor.
+- Monsters nobody deals with for two rounds attack whoever found them.
+- A teammate at 0 HP goes back to the tavern. When you are at 0, or alone, it is
+  the last stand: settle what is left, then finish. Healing turns it around.
+- Delves already under way carry on without HP.
+
+### Changed
+
+- **Auto stays on until you turn it off, or the delve is over.** SnarkGirl used to
+  switch it off when she felt done, and after six rounds.
+
+### Fixed
+
+- Long file paths and links in The Delve's Banter tab wrap instead of making the
+  whole chat scroll sideways. The white square between the scrollbars is gone too.
+
 ## [1.26.0] - 2026-12-22
 
 ### Added

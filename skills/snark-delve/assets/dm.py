@@ -26,7 +26,7 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py progress "back with 2 findings" --who delver --done
     python dm.py do moves.json             # [["say", "sg", "..."], ["hand-back"]]
     python dm.py play engage 4 --text "..."  # only while the Hand has Auto on
-    python dm.py rest "..."                 # hand the seat back
+    python dm.py rest "..."                 # the delve is over: hand the seat back
     python dm.py hand-back
     python dm.py show                      # --monster 4 numbers its exchanges
     python dm.py retract 4 2 --why "..."   # exchange 2 did not hold up; give the HP back
@@ -102,12 +102,16 @@ def wake(sid, once):
             return
 
 
+def health(p):
+    return '' if 'hp' not in p else '  DOWN' if B.down(p) else '  HP %s/%s' % (p['hp'], p['hpmax'])
+
+
 def who(st):
     """What each teammate needs to be launched with."""
     for p in st['party']:
         if p['id'] != 'hand':
-            print('%s (%s)  model: %s  AP %s/%s\n  %s\n  lens: %s\n  voice: "%s"\n' % (
-                p['n'], p['id'], p.get('model') or "SnarkGirl's own", p['ap'], p['apmax'],
+            print('%s (%s)  model: %s  AP %s/%s%s\n  %s\n  lens: %s\n  voice: "%s"\n' % (
+                p['n'], p['id'], p.get('model') or "SnarkGirl's own", p['ap'], p['apmax'], health(p),
                 '  '.join('%s %s' % tuple(s) for s in p['stats']), p.get('lens', p['blurb']), p.get('intro', '')))
             for x in st['mail']:
                 if x['to'] == p['id']:
@@ -134,8 +138,11 @@ def show(st, sid):
     print('round %s | turn: %s%s | v%s' % (
         st['round'], st['turn'], ' (%s)' % st['phase'] if st['phase'] else '', st['version']))
     if st['auto']:
-        print('AUTO IS ON since round %s: you play the Hand.' % st['auto']['since'])
-    print('AP  ' + '  '.join('%s %s/%s' % (p['id'], p['ap'], p['apmax']) for p in st['party']))
+        print('AUTO IS ON since round %s: you play the Hand%s.' % (
+            st['auto']['since'], '. The delve is over, so call or banish what you can, then `rest`' if B.over(st) else ''))
+    print('AP  ' + '  '.join('%s %s/%s%s' % (p['id'], p['ap'], p['apmax'], health(p)) for p in st['party']))
+    if B.last_stand(st):
+        print('LAST STAND: no new round and no new fights. Help the Hand settle what is left, then it is time to finish.')
     print('%d standing, %d slain, %d fled, %d rooms unexplored' % (
         len(up),
         sum(1 for m in st['monsters'] if m['st'] == 'slain'),
@@ -158,6 +165,9 @@ def show(st, sid):
         print('  .. %s' % jobs.describe(r))
     for r in jobs.unposted(st, sid):
         print('  !! NOT ON THE BOARD YET, %s' % jobs.describe(r))
+    for m in B.live_monsters(st):
+        if 'hp' in B.hand(st) and B.restless(st, m) and st['round'] + 1 - m.get('moved', st['round']) >= B.RESTLESS:
+            print('  !! [id %s] %s goes for %s when this round ends, unless somebody deals with it' % (m['id'], m['name'], B.prey(st, m)))
     for x in st['mail']:
         print('  !! %s owes the Hand an answer to: %s' % (x['to'], x['text'][:80]))
     for m in B.unheard(st):
@@ -234,6 +244,12 @@ def do_play(st, a):
     return 'played %s. AP %d, turn: %s' % (a.kind, B.hand(st)['ap'], st['turn'])
 
 
+def hit_back(st, a):
+    p, last = B.member(st, a.by), (st['bouts'].get(str(a.monster)) or [{}])
+    bite = next((b.get('bite') for b in reversed(last) if b.get('by') == a.by), 0)
+    return 'hit.' + (' It hit back for %d.%s' % (bite, health(p)) if bite else '')
+
+
 def do_propose(st, a):
     B.propose(st, a.monster, a.who, a.how, a.why)
     return 'proposed.'
@@ -300,8 +316,8 @@ MOVES = {
     'say': do_say,
     'roll': do_roll,
     'add-monster': do_add,
-    'hit': lambda st, a: B.damage(st, a.monster, a.n, a.by, a.text, a.defence) and 'hit.',
-    'flee': lambda st, a: B.flee(st, a.monster, a.by, a.why) and 'fled - no kill, no loss.',
+    'hit': lambda st, a: B.damage(st, a.monster, a.n, a.by, a.text, a.defence) and hit_back(st, a),
+    'flee': lambda st, a: B.flee(st, a.monster, a.by, a.why) and 'fled. No kill, no reward.',
     'sign': lambda st, a: B.sign(st, a.monster, a.by) and 'signed by %s.' % a.by,
     'slay': lambda st, a: B.slay(st, a.monster, a.by, blob(a.loot)) and 'slain.',
     'progress': lambda st, a: B.progress(st, a.text, a.who, 'done' if a.done else 'run') and 'noted.',
@@ -351,7 +367,7 @@ def parser():
     pl.add_argument('kind', choices=B.AUTO_MAY); pl.add_argument('monster', nargs='?')
     for o in ('--text', '--to', '--file', '--line', '--item'):
         pl.add_argument(o)
-    rs = sub.add_parser('rest', help='on Auto: stop, and give the seat back'); rs.add_argument('why')
+    rs = sub.add_parser('rest', help='on Auto, once the delve is over: give the seat back'); rs.add_argument('why')
     po = sub.add_parser('propose', help='a teammate would rather test it than argue')
     po.add_argument('monster'); po.add_argument('who'); po.add_argument('how'); po.add_argument('--why', default='')
     ho = sub.add_parser('howto', help='the quickest real test for a monster; the player sees it under Test it')

@@ -42,7 +42,8 @@ TALK = ('say', 'steer')
 # What SnarkGirl may do in the Hand's seat. Not `run` (their own words, on their
 # machine), not `choose` (answering her own questions), and never the ending.
 AUTO_MAY = ('engage', 'strike', 'help', 'flee', 'banish', 'call', 'test', 'raise', 'item', 'endturn')
-AUTO_ROUNDS = 6                  # then she stops and lets the Hand look
+BITE = {'low': 1, 'med': 2, 'high': 3}      # HP an exchange costs whoever is fighting, and what a kill gives back
+RESTLESS = 2                     # rounds a monster is left alone before it goes for whoever found it
 SEVS = {'high': 'high', 'critical': 'high', 'med': 'med', 'medium': 'med',
         'major': 'med', 'low': 'low', 'minor': 'low'}
 STANCES = {'back': '\U0001F44D', 'refute': '\U0001F6D1', 'build': '\U0001F9E9'}
@@ -220,9 +221,82 @@ def engaged_by_hand(st):
     return None
 
 
-def signers_needed(m):
-    """The finder, the Hand, and SnarkGirl - who checks rather than trusts."""
-    return list(dict.fromkeys([m.get('by') or 'sg', 'hand', 'sg']))
+def unsigned(st, m):
+    """Who still has to sign: the finder, the Hand, and SnarkGirl - who checks rather than trusts.
+
+    When the finder is down, any teammate still standing can stand in for them.
+    """
+    s, by = st['sign'].get(str(m['id']), {}), m.get('by') or 'sg'
+    out = [w for w in ('hand', 'sg') if w not in s]
+    if by not in s and by not in ('hand', 'sg'):
+        others = mates(st)
+        if not down(member(st, by)):
+            out.insert(0, by)
+        elif others and not any(p['id'] in s for p in others):
+            out.insert(0, 'a teammate who is still standing')
+    return out
+
+
+# ---------------------------------------------------------------- hit points
+def down(p):
+    """Out of HP. A board from before there was any has nobody down."""
+    return bool(p) and p.get('hp', 1) <= 0
+
+
+def mates(st):
+    """Teammates still on their feet."""
+    return [p for p in st['party'] if p['id'] != 'hand' and not down(p)]
+
+
+def last_stand(st):
+    """The Hand is down, or nobody is left beside them: settle what is there, then finish.
+
+    Worked out, never stored, so a potion can still turn it around.
+    """
+    crew = [p for p in st['party'] if p['id'] != 'hand']
+    return down(member(st, 'hand')) or bool(crew and all(down(p) for p in crew))
+
+
+def hurt(st, who, n, m):
+    """m deals n damage. Worn armor takes 1 off, but never all of it. Returns what got through."""
+    p = member(st, who)
+    if not p or 'hp' not in p or down(p):
+        return 0
+    if n > 1 and any(it.get('armor') and it.get('worn') == who for it in st['items'].values()):
+        n -= 1
+    was, n = last_stand(st), min(n, p['hp'])
+    p['hp'] -= n
+    if down(p):
+        text = 'Went down fighting %s.' % m['name']
+        if who != 'hand':
+            text += ' Back to the tavern. What they found stays.'
+            progress(st, 'back at the tavern', who, 'done')
+        note(st, who, text, icon='\U0001F494', monster=m['id'], beat='down')
+        if last_stand(st) and not was:
+            note(st, 'sg', 'This is the last stand. Call what is cornered, banish what is not worth it, and finish. '
+                 'Or drink something, if you have it.', icon='\U0001F56F\ufe0f')
+    return n
+
+
+def prowl(st):
+    """A monster nobody deals with goes for whoever found it. This is what stops a delve from going on forever."""
+    hits = {}
+    for m in live_monsters(st):
+        if restless(st, m) and st['round'] - m.get('moved', st['round']) >= RESTLESS:
+            who = prey(st, m)
+            if hits.get(who, 0) < 2 and hurt(st, who, 1, m):       # a crowded board hurts, but not all at once
+                hits[who] = hits.get(who, 0) + 1
+                note(st, 'sg', '%s was left alone too long and went for %s. 1 HP.' % (
+                    m['name'], 'you' if who == 'hand' else member(st, who)['n']), icon='\U0001F43E', monster=m['id'])
+
+
+def prey(st, m):
+    p = member(st, m['by'])
+    return m['by'] if p and not down(p) else 'hand'
+
+
+def restless(st, m):
+    return not cornered(m) and not testing(st, m)
 
 
 def unanswered(st):
@@ -263,6 +337,10 @@ def note(st, who, text, **extra):
 
 
 # ---------------------------------------------------------------- the rules
+def cost(st, kind):
+    return 0 if kind == 'banish' and last_stand(st) else COST[kind]
+
+
 def _check(st, act, kind):
     """Raise Refused unless this action is legal right now."""
     def said(k):
@@ -275,8 +353,6 @@ def _check(st, act, kind):
             raise Refused('Auto is off. The Hand took their turns back.')
         if kind not in AUTO_MAY:
             raise Refused('Not on auto. That one is for the Hand: %s.' % kind)
-        if st['round'] - st['auto']['since'] >= AUTO_ROUNDS and kind in ('endturn', *TURN_ENDERS):
-            raise Refused('%d rounds on auto. Rest, and let the Hand look.' % AUTO_ROUNDS)
     if kind in TALK:
         if not said('text'):
             raise Refused('Say something first.')
@@ -315,6 +391,9 @@ def _check(st, act, kind):
         raise Refused('It is not your turn. You can still steer her.')
     if st['auto'] and not act.get('auto'):
         raise Refused('SnarkGirl is playing your turns. Turn Auto off to take over.')
+    if last_stand(st) and kind not in ('call', 'banish', 'item'):
+        raise Refused('This is the last stand. Call it, banish it, heal somebody, or finish. '
+                      'Anything else you want to say can go at the top of the review.')
 
     if kind in ('engage', 'strike', 'help', 'flee', 'banish', 'call', 'test'):
         m = monster(st, act.get('monster'))
@@ -340,7 +419,7 @@ def _check(st, act, kind):
         elif kind == 'test':
             if testing(st, m):
                 raise Refused('%s is already being tested.' % m['name'])
-        elif st['eng'].get(str(m['id'])) != 'hand':
+        elif st['eng'].get(str(m['id'])) != 'hand' and not (kind == 'banish' and last_stand(st)):
             raise Refused('You are not in that fight.')
 
         if kind in ('strike', 'help') and cornered(m):
@@ -355,6 +434,8 @@ def _check(st, act, kind):
                               'from a live run. Asking would waste the AP.')
             if act.get('to') == 'hand' or not member(st, act.get('to')):
                 raise Refused('Pick a teammate to ask.')
+            if down(member(st, act['to'])):
+                raise Refused('%s is down.' % member(st, act['to'])['n'])
 
     elif kind == 'raise':
         if not said('claim'):
@@ -368,11 +449,18 @@ def _check(st, act, kind):
         it = st['items'].get(act.get('item'))
         if not it:
             raise Refused('That is not in your pack.')
-        if it.get('kind') == 'accessory':
+        to = member(st, act.get('to') or 'hand')
+        if not to:
+            raise Refused('There is nobody called that here.')
+        if it.get('hp') and not it.get('ap') and to.get('hp', 0) >= to.get('hpmax', 0):
+            raise Refused('That would be a waste. Already at full health.')
+        if it.get('armor') and it.get('worn') == to['id']:
+            raise Refused('Already wearing it.')
+        if it.get('kind') == 'accessory' and not it.get('armor'):
             raise Refused('%s is worn, not spent. It is already working.' % it.get('n', 'That'))
 
     ap = hand(st)['ap']
-    if ap < COST[kind]:
+    if ap < cost(st, kind):
         if kind == 'engage':
             raise Refused('Opening a fight costs %d AP - you have %d. End the turn.'
                           % (COST[kind], ap))
@@ -391,8 +479,9 @@ def apply(st, act):
     _check(st, act, kind)
 
     me = hand(st)
-    me['ap'] -= COST[kind]
-    act['spent'] = COST[kind]
+    spent = cost(st, kind)
+    me['ap'] -= spent
+    act['spent'] = spent
     act['id'] = max([a['id'] for a in st['actions']] + [0]) + 1
     act['at'] = time.time()
     st['actions'].append(act)
@@ -451,7 +540,7 @@ def apply(st, act):
 
     elif kind == 'flee':
         st['eng'].pop(mid, None)
-        note(st, 'hand', 'Broke off %s - it keeps its %d HP. No reward, no loss.'
+        note(st, 'hand', 'Broke off %s - it keeps its %d HP. No reward.'
              % (m['name'], m.get('hp', 0)), icon='\U0001F3F3️', monster=m['id'])
 
     elif kind == 'banish':
@@ -474,10 +563,18 @@ def apply(st, act):
         act['name'] = it.get('n', act['item'])
         if it.get('kind') == 'potion' and it.get('ap'):
             me['ap'] = min(me['apmax'], me['ap'] + int(it['ap']))
-        it['qty'] = it.get('qty', 1) - 1
-        if it['qty'] <= 0:
-            st['items'].pop(act['item'], None)
-        note(st, 'hand', 'Used %s.' % act['name'], icon=it.get('ic', '\U0001F9EA'))
+        to, text = member(st, act.get('to') or 'hand'), 'Used %s.' % act['name']
+        who = 'you' if to['id'] == 'hand' else to['n']
+        if it.get('armor'):
+            it['worn'], text = to['id'], '%s is on %s now.' % (act['name'], who)
+        else:
+            if it.get('hp') and 'hp' in to:
+                was, to['hp'] = to['hp'], min(to['hpmax'], to['hp'] + it['hp'])
+                text += ' %d HP for %s.%s' % (to['hp'] - was, who, '' if was else ' Back in the fight.')
+            it['qty'] = it.get('qty', 1) - 1
+            if it['qty'] <= 0:
+                st['items'].pop(act['item'], None)
+        note(st, 'hand', text, icon=it.get('ic', '\U0001F9EA'))
 
     elif kind == 'endturn':
         return end_turn(st, why=act.get('why'))
@@ -485,7 +582,7 @@ def apply(st, act):
     # --- a committing action, or running dry, ends the turn --------------
     if kind in TURN_ENDERS:
         return end_turn(st, why=TURN_ENDERS[kind])
-    if COST[kind] and me['ap'] <= 0:
+    if spent and me['ap'] <= 0:
         return end_turn(st, why='out of AP')
     return st
 
@@ -500,10 +597,19 @@ def play(st, kind, **what):
     return st
 
 
+def over(st):
+    """Nothing left that playing on could change: the last stand, or everything seen and nothing left to fight."""
+    return last_stand(st) or not unexplored(st) and all(
+        cornered(m) or (testing(st, m) or {}).get('parked') for m in live_monsters(st))
+
+
 def rest(st, why):
-    """She has nothing left worth playing. The seat goes back to the Hand."""
+    """The delve has run its course, so the seat goes back to the Hand. Until then Auto is theirs to turn off, not hers."""
     if not st['auto']:
         raise Refused('Auto is already off.')
+    if not over(st):
+        raise Refused('Auto stays on until the Hand turns it off or the delve is over. Fight what is standing, '
+                      'or `play endturn` and let the party go again.')
     st['auto'] = None
     note(st, 'sg', why, one='Auto is off. Your seat, your turn.', kind='turn')
     return st
@@ -519,6 +625,9 @@ def end_turn(st, why=None):
     st['progress'] = []
     note(st, 'hand', 'Turn ended%s. Round %d begins with the party.' % (' - ' + why if why else '', st['round']),
          icon='\U0001F3C1')
+    prowl(st)
+    if last_stand(st):                     # there is no next round to send anybody into
+        st['turn'], st['phase'] = 'hand', None
     return st
 
 
@@ -541,7 +650,7 @@ def propose(st, mid, who, how, why=''):
         raise Refused('%s is already being tested.' % m['name'])
     if not str(how or '').strip():
         raise Refused('Say how to test it, and what would settle it.')
-    m['settle'] = how
+    m['settle'], m['moved'] = how, st['round']
     m['wants'] = [w for w in m.get('wants', []) if w != who] + [who]
     if m.get('by') != who and st['phase'] == 'huddle':
         m.setdefault('takes', []).append({'who': who, 'stance': 'test', 'text': why or how, 'round': st['round']})
@@ -628,6 +737,7 @@ def tested(st, mid, verdict, how, cmd='', out='', shots=()):
         raise Refused('Say what was done, and attach what it showed: output, a screenshot, or both.')
     st['open'] = [o for o in st['open'] if o is not asked]
     m.pop('wants', None)
+    m['moved'] = st['round']
     m.setdefault('tests', []).append({'verdict': verdict, 'how': how, 'cmd': cmd, 'out': out[-6000:],
                                       'shots': list(shots), 'round': st['round'], 'at': time.time()})
     progress(st, '')
@@ -727,10 +837,9 @@ def huddle(st):
 
 def unheard(st):
     """Findings from this round's scatter that no other teammate has answered."""
-    if len(st['party']) < 3:                # the Hand and one teammate: nobody else to ask
-        return []
     return [m for m in live_monsters(st)
-            if m.get('scatter') == st['round'] and not m.get('takes')]
+            if m.get('scatter') == st['round'] and not m.get('takes')
+            and any(p['id'] != m['by'] for p in mates(st))]       # with nobody else standing, there is nobody to ask
 
 
 def take(st, mid, who, stance, text):
@@ -748,6 +857,7 @@ def take(st, mid, who, stance, text):
         raise Refused('%s is already off the board.' % m['name'])
     if not str(text or '').strip():
         raise Refused('Say why.')
+    m['moved'] = st['round']
     m.setdefault('takes', []).append({'who': who, 'stance': stance, 'text': text,
                                       'round': st['round']})
     note(st, who, text, icon=STANCES[stance], monster=m['id'], stance=stance,
@@ -771,9 +881,10 @@ def hand_back(st):
     if pressing(st):
         raise Refused('Still waiting on you: %s.' % '; '.join(
             '#%d %s "%s"' % (o['id'], o['kind'], o['text'][:50]) for o in pressing(st)))
-    if st['mail']:
+    mail = [x for x in st['mail'] if not down(member(st, x['to']))]
+    if mail:
         raise Refused('The Hand is waiting for an answer from: %s.' % '; '.join(
-            '%s, to "%s"' % (member(st, x['to'])['n'], x['text'][:60]) for x in st['mail']))
+            '%s, to "%s"' % (member(st, x['to'])['n'], x['text'][:60]) for x in mail))
     new = unheard(st)
     if new:
         raise Refused('Nobody else has weighed in on %s. Huddle first.'
@@ -834,6 +945,7 @@ def damage(st, mid, n, by, text=None, defence=None):
     """Land evidence on a monster. 0 HP is CORNERED, never automatically slain.
 
     n=0 means the defence held. `by='hand'` answers the Hand's open argument.
+    Win or lose, every exchange costs the one fighting some HP of their own.
     """
     m, n = need_monster(st, mid), int(n)
     if not alive(m) or banished(st, m):
@@ -842,6 +954,8 @@ def damage(st, mid, n, by, text=None, defence=None):
         raise Refused('Damage cannot be negative.')
     if m.get('hand') and by != 'hand' and n:
         raise Refused('%s only takes damage from a live run the Hand ordered.' % m['name'])
+    if by not in ('hand', 'sg') and down(member(st, by)):
+        raise Refused('%s is down. If you checked it yourself, land it as sg.' % member(st, by)['n'])
     bouts = st['bouts'].setdefault(str(m['id']), [])
     open_bout = next((b for b in bouts
                       if b.get('by') == by and b.get('defence') is None), None)
@@ -851,13 +965,18 @@ def damage(st, mid, n, by, text=None, defence=None):
     took, m['hp'] = min(n, m['hp']), max(0, m['hp'] - n)
     if m['hp'] < m['max']:
         m['st'] = 'wounded'
+    m['moved'] = st['round']
     if open_bout:
         open_bout.update(defence=defence, dmg=n, took=took)
     elif text or defence or n:
-        bouts.append({'claim': text or 'Hit for %d.' % n, 'defence': defence or '', 'dmg': n, 'took': took, 'by': by})
+        open_bout = {'claim': text or 'Hit for %d.' % n, 'defence': defence or '', 'dmg': n, 'took': took, 'by': by}
+        bouts.append(open_bout)
+    e = {}
     if text or n:
-        note(st, by, text or 'Hit %s for %d.' % (m['name'], n), monster=m['id'],
-             dmg=n, **({'beat': 'hit'} if n else {}))
+        e = note(st, by, text or 'Hit %s for %d.' % (m['name'], n), monster=m['id'],
+                 dmg=n, **({'beat': 'hit'} if n else {}))
+    if open_bout:
+        open_bout['bite'] = e['bite'] = hurt(st, by, BITE[m['sev']], m)
     return st
 
 
@@ -892,7 +1011,7 @@ def retract(st, mid, n, why):
 
 
 def flee(st, mid, by, why=None):
-    """Proven not to be an issue. No loot, no penalty, no loss."""
+    """Proven not to be an issue. No loot. Whatever it did to somebody on the way out still hurts."""
     m = need_monster(st, mid)
     if not alive(m):
         raise Refused('%s is already off the board.' % m['name'])
@@ -902,9 +1021,9 @@ def flee(st, mid, by, why=None):
     m['st'], m['cleared'] = 'fled', why
     for b in st['bouts'].get(str(m['id']), []):
         if b.get('defence') is None:
-            b.update(defence=why, dmg=0)
+            b.update(defence=why, dmg=0, bite=hurt(st, b['by'], BITE[m['sev']], m))
     st['eng'].pop(str(m['id']), None)
-    note(st, by, '%s fled - no kill, no loss. %s' % (m['name'], why), icon='\U0001F32B️',
+    note(st, by, '%s fled. No kill, no reward. %s' % (m['name'], why), icon='\U0001F32B️',
          monster=m['id'], beat='flee')
     return st
 
@@ -927,10 +1046,11 @@ def slay(st, mid, by, loot=None):
     m = need_monster(st, mid)
     if not cornered(m) or banished(st, m):
         raise Refused('%s is not cornered. It cannot be slain.' % m['name'])
-    s = st['sign'].get(str(m['id']), {})
-    missing = [w for w in signers_needed(m) if w not in s]
+    s, missing = st['sign'].get(str(m['id']), {}), unsigned(st, m)
     if missing:
         raise Refused('%s stays cornered - not signed by: %s.' % (m['name'], ', '.join(missing)))
+    if 'hp' in hand(st):
+        loot = spoils(m, loot)
     m['st'] = 'slain'
     st['eng'].pop(str(m['id']), None)
     if loot:
@@ -944,6 +1064,23 @@ def slay(st, mid, by, loot=None):
     note(st, by, '%s is slain - %d signed.' % (m['name'], len(s)),
          icon='\U0001F480', monster=m['id'], beat='kill', loot=m.get('loot'))
     return st
+
+
+def spoils(m, loot):
+    """A kill always pays, and never more than it could have cost: that is what makes one worth finishing."""
+    loot = dict(loot or {'n': 'Healing Draught', 'ic': '\u2764\ufe0f\u200d\U0001FA79'})
+    for k, most in (('hp', 3), ('ap', 3), ('armor', 1)):
+        if k in loot and not (isinstance(loot[k], int) and 1 <= loot[k] <= most):
+            raise Refused('Loot gives 1 to %d %s.' % (most, k.upper()) if most > 1 else 'Armor takes 1 off a hit. Write "armor": 1.')
+    if not any(loot.get(k) for k in ('hp', 'ap', 'armor')) and loot.get('kind') in (None, 'potion'):
+        loot['hp'] = BITE[m['sev']]
+        loot.setdefault('id', '%s-%d' % (loot['n'], loot['hp']))
+        loot.setdefault('use', 'Drink it for %d HP. Good for you, or anyone in the party.' % loot['hp'])
+    loot.setdefault('kind', 'accessory' if loot.get('armor') else 'potion')
+    if loot.get('armor'):
+        loot.setdefault('worn', 'hand')
+        loot.setdefault('use', 'Takes 1 off every hit bigger than 1.')
+    return loot
 
 
 def add_monster(st, m):
@@ -963,7 +1100,7 @@ def add_monster(st, m):
     if not 1 <= m['hp'] <= m['max']:
         raise Refused('HP has to be between 1 and max.')
     m['id'] = max([int(x['id']) for x in st['monsters']] + [0]) + 1
-    m['st'] = 'lurking'
+    m['st'], m['moved'] = 'lurking', st['round']
     if st['phase'] == 'scatter' and m['by'] not in ('hand', 'sg'):
         m['scatter'] = st['round']         # it has to survive the huddle
     r = find_room(st, m['file'])

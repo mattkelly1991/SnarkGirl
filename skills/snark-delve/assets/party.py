@@ -16,50 +16,50 @@ MEANS = {'CODE': 'logic, line by line', 'BLAST': 'what a change breaks elsewhere
          'CRAFT': 'how it reads and how it feels to use'}
 
 
-def _c(id, n, ic, col, tag, ap, stats, blurb, lens, intro):
-    return {'id': id, 'n': n, 'ic': ic, 'col': col, 'tag': tag, 'ap': ap, 'apmax': ap,
+def _c(id, n, ic, col, tag, ap, hp, stats, blurb, lens, intro):
+    return {'id': id, 'n': n, 'ic': ic, 'col': col, 'tag': tag, 'ap': ap, 'apmax': ap, 'hp': hp, 'hpmax': hp,
             'stats': [[k, v] for k, v in zip(STATS, stats)], 'roll': 'not yet rolled',
             'blurb': blurb, 'lens': lens, 'intro': intro}
 
 
 #                                                          CODE BLAST HIST WARD DATA NOSE CRAFT
 CLASSES = [
-    _c('delver', 'The Delver', '\U0001F526', '#e8b44a', 'point', 6, [18, 9, 7, 10, 12, 13, 8],
+    _c('delver', 'The Delver', '\U0001F526', '#e8b44a', 'point', 6, 7, [18, 9, 7, 10, 12, 13, 8],
        'Goes in first, reads fast. Deep on logic, shallow on consequence.',
        'Read the changed code line by line. Follow each value from where it is set to where it is used. '
        'Look for wrong conditions, wrong order, and two places that should agree and do not.',
        'I go in first. I read every line, I say what I see, and I am wrong out loud about a third of the '
        'time. Somebody else can worry about what is behind us.'),
-    _c('ranger', 'The Ranger', '\U0001F3F9', '#7ddb8f', 'outrider', 5, [12, 18, 8, 9, 11, 11, 10],
+    _c('ranger', 'The Ranger', '\U0001F3F9', '#7ddb8f', 'outrider', 5, 7, [12, 18, 8, 9, 11, 11, 10],
        'Walks the perimeter. Best in the party at what a change breaks elsewhere.',
        'Look at the files this PR did NOT touch. Find the callers, implementers, configs and consumers of '
        'what changed, and check that each one still works.',
        'You will all be staring at the diff. I will be outside it, checking who was leaning on the wall '
        'you just moved.'),
-    _c('oracle', 'The Oracle', '\U0001F52E', '#c9a6ff', 'historian', 4, [8, 10, 18, 11, 9, 14, 12],
+    _c('oracle', 'The Oracle', '\U0001F52E', '#c9a6ff', 'historian', 4, 5, [8, 10, 18, 11, 9, 14, 12],
        'Reads the past. Huge on recurrence and institutional memory, weak on live logic.',
        'Read the history: blame, past fixes on these lines, reverts, the order of this PR\'s commits, open '
        'review threads, CI. Has this been tried, fixed or broken here before?',
        'This ground has been dug before. It always has. I will tell you who dug it, what they buried, and '
        'whether it stayed down.'),
-    _c('warden', 'The Warden', '\U0001F6E1️', '#7fa8ff', 'gatekeeper', 5, [12, 11, 9, 18, 10, 13, 6],
+    _c('warden', 'The Warden', '\U0001F6E1️', '#7fa8ff', 'gatekeeper', 5, 8, [12, 11, 9, 18, 10, 13, 6],
        'Trusts nobody, including you. Follows every input to the door it opens.',
        'Find the trust boundaries. Who can call this, with what, and who checked? Follow untrusted input, '
        'identity, permissions, tenant separation, secrets and what gets logged.',
        'Who let you in? Exactly. I ask that at every door, and you would be amazed how often the answer '
        'is that nobody checked.'),
-    _c('alchemist', 'The Alchemist', '\U0001F9EA', '#5ad8e0', 'keeper of state', 4, [13, 10, 9, 8, 18, 12, 7],
+    _c('alchemist', 'The Alchemist', '\U0001F9EA', '#5ad8e0', 'keeper of state', 4, 6, [13, 10, 9, 8, 18, 12, 7],
        'Patient and precise. Knows what happens when two things occur at once.',
        'Follow the state: schemas, migrations, old records missing new fields, caches, transactions, '
        'retries, ordering, races, and what is left behind when a step fails halfway.',
        'Everything is fine until it is poured twice, or out of order, or into last year\'s bottle. I am '
        'here for the second pour.'),
-    _c('trickster', 'The Trickster', '\U0001F0CF', '#ff8fc7', 'troublemaker', 6, [13, 8, 6, 12, 11, 18, 9],
+    _c('trickster', 'The Trickster', '\U0001F0CF', '#ff8fc7', 'troublemaker', 6, 6, [13, 8, 6, 12, 11, 18, 9],
        'Empty strings, negative numbers, midnight on a leap day. Delighted by all of it.',
        'Break it on paper. Empty, null, zero, huge, duplicate, unicode, midnight, cancelled halfway. Then '
        'read the tests: what do they assert, what do they skip, and would they fail if the fix were removed?',
        'Oh, it works? How lovely. And if I hand it nothing? And if I hand it nothing twice? Hold my drink.'),
-    _c('bard', 'The Bard', '\U0001FA95', '#ffb38a', 'critic', 5, [9, 11, 12, 6, 7, 12, 18],
+    _c('bard', 'The Bard', '\U0001FA95', '#ffb38a', 'critic', 5, 6, [9, 11, 12, 6, 7, 12, 18],
        'Has to live with this code afterwards, and with the people who use it.',
        'Read it as the next person will, and use it as a user will. Names that mislead, comments and docs '
        'that no longer match, errors that do not help, confusing or inaccessible interfaces, awkward APIs.',
@@ -69,7 +69,7 @@ CLASSES = [
 BY_ID = {c['id']: c for c in CLASSES}
 
 HAND = {'id': 'hand', 'n': 'You', 'ic': '✋', 'col': '#ff9f45', 'tag': 'the Hand',
-        'stats': [['HANDS', 20], ['TASTE', 20]], 'ap': 5, 'apmax': 5, 'roll': 'your turn',
+        'stats': [['HANDS', 20], ['TASTE', 20]], 'ap': 5, 'apmax': 5, 'hp': 8, 'hpmax': 8, 'roll': 'your turn',
         'blurb': 'The only one who can run it, settle a wager, or rule on what ships.'}
 
 

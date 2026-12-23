@@ -108,8 +108,8 @@ function partyPick(){
   return `<div class="tparty"><div class="tgrid">${tav().classes.map(x => { const inn = picked(x.id), b = best(x)[0];
       return `<button class="trec ${TV.look===x.id?'look':''} ${inn?'in':''}" style="--c:${x.col}" onclick="lookAt('${x.id}')" ondblclick="toggle('${x.id}')">
         <span class="tic">${x.ic}</span><b>${esc(x.n)}</b><span class="dim">${esc(x.tag)}</span>
-        <span class="tb">${b[0]} ${b[1]} · ⚡${x.ap}</span>${inn?'<span class="tin">in your party</span>':''}</button>`; }).join('')}</div>
-    <article class="tcard" style="--c:${c.col}"><div class="th3"><span class="tic">${c.ic}</span><div><h1>${esc(c.n)}</h1><span class="dim">${esc(c.tag)} · ⚡ ${c.ap} action points</span></div></div>
+        <span class="tb">${b[0]} ${b[1]} · ⚡${x.ap}${x.hp?` · ♥${x.hp}`:''}</span>${inn?'<span class="tin">in your party</span>':''}</button>`; }).join('')}</div>
+    <article class="tcard" style="--c:${c.col}"><div class="th3"><span class="tic">${c.ic}</span><div><h1>${esc(c.n)}</h1><span class="dim">${esc(c.tag)} · ⚡ ${c.ap} action points${c.hp?` · ♥ ${c.hp} HP`:''}</span></div></div>
       <blockquote>“${esc(line)}”</blockquote>
       <p>${esc(c.blurb)}</p>
       <div class="tstats">${c.stats.map(s => `<div class="${s===top[0]?'top':''}"><span>${s[0]}</span><i><u style="width:${s[1]*5}%"></u></i><b>${s[1]}</b><em>${esc(tav().means[s[0]])}</em></div>`).join('')}</div>

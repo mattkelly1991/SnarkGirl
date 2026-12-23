@@ -259,6 +259,20 @@ The Hand starts at **5/5 AP**, gains **+1** when their turn ends, caps at 5, and
 
 Turn ends when the user says so or hits 0 AP. **Engaging costs 2 and ends the turn**, which creates the one genuinely interesting constraint in the economy: *you cannot open a fight on fumes.* Late in a turn you are choosing between small useful things and not being able to start anything. Potions become the thing that buys you a fight.
 
+## Hit points: how a delve ends
+
+Finding things dries up after about three rounds. Arguing does not. HP is what turns that into an ending. Everyone has 5 to 8, shown on their portrait, and `board.py` does all the counting.
+
+- **Monsters hit back.** Every exchange costs whoever is fighting: 1 HP for a minor monster, 2 for a major one, 3 for a critical one. It costs the same whether the hit landed, the defence held, or it fled.
+- **Only a kill pays.** It always drops something, and a healing draught worth what one exchange cost if you name nothing better. A monster that fled leaves the damage and no reward.
+- **A monster nobody deals with for two rounds attacks.** It takes 1 HP from whoever found it, or from the Hand if they are down, and nobody loses more than 2 that way in a round. A take, a hit, a proposed test or a test result counts as dealing with it. Cornered monsters and ones being tested stay put. `show` warns you who is about to be attacked.
+- **At 0 HP a teammate goes back to the tavern.** Everything they found stays. They cannot fight or be sent out again, but can still chat. Someone else signs for their monsters. If a report you are posting puts them down halfway, check the rest yourself and land it with `--by sg`.
+- **The last stand** starts when the Hand is at 0, or everyone beside them is. There are no more rounds: the Hand calls what is cornered, banishes for free, and finishes. Whatever is still standing can go in the review as a question. Healing somebody undoes it.
+
+**HP never decides what is true.** Do not go easy on a monster to spare somebody, make it flee to end a fight, or call a kill for the loot. A kill still takes every signature.
+
+A delve that began before there was HP carries on without it.
+
 **Run something** hands SnarkGirl a command to execute. Run exactly what the Hand typed, in the PR worktree, and post the output as evidence with `hit --by hand` or `flee`. It executes the PR author's code on the user's machine, so never run a command the Hand did not send, however obvious the next one looks.
 
 ### 🧪 Testing it for real
@@ -311,11 +325,11 @@ Every finding is a monster. **HP is evidence still needed**, not severity.
 | 👾 **Lurking / wounded** | alive, evidence outstanding |
 | ⚖️ **Cornered** (0 HP) | out of defences — **not the same as being a real bug** |
 | 💀 **Slain** | signed: the party is on record that this ships broken. **Drops loot.** |
-| 🌫️ **Fled** | proven not to be an issue. **No loot, no penalty, no loss.** |
+| 🌫️ **Fled** | proven not to be an issue. **No loot.** Damage it did on the way still hurts. |
 
-### Flee is free, and that is the point
+### Fleeing is not failing
 
-A monster that flees is rendered neutral — greyed, labelled *"fled · no loss"*, drops nothing, costs nothing. **Proving something is not a bug is free.** Every review tool punishes that with a "false positive" statistic; this one says *the room was empty, move on*. Across two real PRs, five monsters fled and nobody's reputation took a scratch — including one the Delver killed after finding it himself.
+A monster that flees is rendered neutral — greyed, labelled *"fled"*, and drops nothing. **Nobody is marked down for proving something is not a bug.** The fight may have cost HP, but no more than any other fight. Every review tool punishes that with a "false positive" statistic; this one says *the room was empty, move on*. Across two real PRs, five monsters fled and nobody's reputation took a scratch — including one the Delver killed after finding it himself.
 
 ### The card is what gets posted
 
@@ -347,20 +361,20 @@ A cornered monster needs **signatures** — the finder, the Hand, and SnarkGirl,
 **SnarkGirl answers in the author's voice and argues honestly** — the strongest real case for why the code is fine. Not a cackling boss; a steelman. The exchange persists on the monster card, so the review ends up containing *the reasoning*, not just verdicts.
 
 - The claim survives the counter → **damage**
-- The counter holds → **it flees**, and the user was wrong at no cost
+- The counter holds → **it flees**, and there is no reward
 - Nothing left to say → **cornered**
 
 Engaging **is** the first argument: the player says what they think, and the turn passes. Tell the party what was said, and answer it before `hand-back`, which is refused until you do.
 
 **Took a hit back?** If evidence you landed turns out wrong, `dm.py show --monster 4` numbers the exchanges and `dm.py retract 4 2 --why "..."` withdraws one: the HP returns, and signatures come off if it is no longer cornered.
 
-Answer the Hand's argument with `hit <id> <n> --by hand --defence "..."`, where `n` is 0 if the defence held but the monster stands. A teammate's own attack is `--by <teammate> --say "..." --defence "..."`. The turn cannot go back to the Hand while a monster still owes them an answer.
+Answer the Hand's argument with `hit <id> <n> --by hand --defence "..."`, where `n` is 0 if the defence held but the monster stands. A teammate's own attack is `--by <teammate> --say "..." --defence "..."`. The turn cannot go back to the Hand while a monster still owes them an answer. Every exchange costs the attacker HP, so land one argument that settles it rather than three that do not.
 
 The monsters already on the board open the exchange: the member who drew it and anyone who assisted are shown as the first turns, with their damage. "Nothing has been said to it yet" only appears when that is true.
 
 ### Loot
 
-Slain monsters drop items that persist for the whole review — potions, accessories, keys. Loot is thematic to the bug that dropped it: a bug about *losing trailing events* drops **🫗 The Last Sip** *(your next read returns the whole file)*. Each usable item in the **🎒 Pack** has its own free **Use** button; accessories are always on.
+Slain monsters drop items that persist for the whole review — potions, accessories, keys. Loot is thematic to the bug that dropped it: a bug about *losing trailing events* drops **🫗 The Last Sip** *(your next read returns the whole file)*. `--loot` takes `n`, `ic`, `use`, and what it does: `"hp": 1` to `3` heals whoever the player gives it to, even someone who is down; `"ap": 1` to `3` gives the player AP; `"armor": 1` with `"kind": "accessory"` takes 1 off every hit bigger than 1 for whoever wears it. Mix them up, and keep `use` honest about the effect. Each usable item in the **🎒 Pack** has its own free **Use** button; accessories are always on.
 
 ### 🤖 Auto: playing the Hand's turns
 
@@ -371,7 +385,8 @@ The player can switch **Auto** on at the top of the board to sit back and watch.
 - **You now hold both sides of an argument, so be harder on it.** Before you `call` on their behalf, have a test that shows it, or a teammate's independent evidence that survived a refutation. Judgement calls (is this worth fixing? is it a nitpick?) are theirs: leave those cornered and say so.
 - Everything you do is marked as auto, and a signature reads **The Hand (on auto)** in the review. Never describe it as something the player decided.
 - **Never on auto:** finishing, posting, filing, running a command, answering your own `--offer`, or a test that touches a shared or live system. Those wait for a real click.
-- **Stop with `dm.py rest "..."`** when nothing is left worth playing, when only their judgement is left, or after six rounds, which the board enforces. Say what you did and what you left for them.
+- **Auto is their switch, not yours.** It stays on, round after round, until they turn it off or the delve is over: the last stand, or every room entered and nothing left to fight (what is cornered or waiting for a parked test does not count). `show` tells you when that is. Never stop because you think you are done, because a judgement call is waiting, or to check in: leave the judgement calls cornered, end the turn, and play on.
+- **When it is over, `dm.py rest "..."`** gives the seat back. The board refuses it any earlier. Say what you did and what you left for them.
 - If `play` is refused because Auto is off, they took the wheel. Stop at once.
 
 ### Raising an issue has four outcomes
@@ -381,7 +396,7 @@ The user hovers any line, hits the blue **`+`**, and says what they think is wro
 | | |
 |---|---|
 | 👾 **A monster was there** | it manifests properly with real name, HP, severity |
-| 🌫️ **Nothing was there** | it flees immediately — no cost |
+| 🌫️ **Nothing was there** | it flees immediately |
 | 🔀 **Something *else* was there** | a different monster than the one they named |
 | ⚔️ **They found an existing monster's ground** | no new spawn; the standing monster takes damage |
 
@@ -420,7 +435,7 @@ A single local page, CRPG-shaped: **portrait rail → code viewport → quest lo
 - **The player can talk to the party.** `@ranger`, or `@party` for all of them, gets a real answer within a minute or so: the table server asks that teammate directly, on their own model, with the board in front of them and read-only access to the code. You still see the message through `wake`, but it is theirs, so leave it alone unless it also names you. Messages with no name are yours, and you must answer every one.
 - **If a teammate cannot be reached**, the message waits for them: the board says when they will answer, `crew.py` adds it to their brief, `dm.py who` prints it, and `hand-back` is refused until they have. Never answer in their voice.
 - **Sound** on arrivals, kills, flees, loot and turn handback, with a mute toggle.
-- **Kills play a beat**: screen shake, floating damage, a `SLAIN` stamp, a loot card with a shine. Flees are deliberately *different but not worse* — grey, quiet, *"no kill, no loss."*
+- **Kills play a beat**: screen shake, floating damage, a `SLAIN` stamp, a loot card with a shine. Flees are deliberately *different but not worse* — grey, quiet, *"no kill, no reward."*
 
 ---
 

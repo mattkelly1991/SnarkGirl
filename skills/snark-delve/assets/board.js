@@ -31,6 +31,11 @@ const cornered = m => m && m.hp <= 0 && alive(m);
 const myFight = () => (S.monsters||[]).find(m => (S.eng||{})[String(m.id)] === 'hand' && alive(m));
 const auto = () => !!(S && S.auto && S.status === 'open');
 const myTurn = () => S && S.turn === 'hand' && S.status === 'open' && !S.auto;
+const isDown = p => !!p && p.hp !== undefined && p.hp <= 0;
+const crewOf = () => (S.party||[]).filter(p => p.id !== 'hand');
+const lastStand = () => isDown(me()) || (crewOf().length > 0 && crewOf().every(isDown));
+const BITE = {low:1, med:2, high:3};
+const hearts = p => p.hp===undefined ? '' : `<span class="hearts ${p.hp<=p.hpmax/3?'low':''}" title="${p.hp} of ${p.hpmax} HP">♥ <b>${p.hp}</b>/${p.hpmax}</span>`;
 const boutsOf = id => (S.bouts||{})[String(id)] || [];
 const signersOf = id => (S.sign||{})[String(id)] || {};
 
@@ -243,7 +248,7 @@ function anno(){
        ${(S.eng||{})[String(m.id)]&&alive(m)?`<span style="color:#ff6b6b">· ⚔️ engaged by ${nameOf(S.eng[String(m.id)]).n}</span>`:''}
        ${m.hand?'<span style="color:#ff9f45">· ✋ only a live run damages it</span>':''}
        ${m.st==='slain'?`<span style="color:#7ddb8f">· 💀 ${Object.keys(sg).length} signed</span>`:''}
-       ${m.st==='fled'?'<span style="color:#9b90b4">· 🌫️ no kill, no loss</span>':''}
+       ${m.st==='fled'?'<span style="color:#9b90b4">· 🌫️ no kill, no reward</span>':''}
        <span style="opacity:.6">· click to expand</span></div>
       <div class="body"><div class="why">${esc(m.why)}</div><div class="ev">${esc(m.ev)}</div>
       ${m.cleared?`<div class="why">🌫️ ${esc(m.cleared)}</div>`:''}
@@ -260,7 +265,7 @@ function bouts(m,col){ const h=boutsOf(m.id); if(!h.length) return '';
     if(b.withdrawn) return `<div class="bt party" style="opacity:.65"><b style="color:${who.col}">${who.ic} ${who.n}</b> <s>${esc(b.claim)}</s><br>↩️ Withdrawn: ${esc(b.withdrawn)}</div>`;
     return `<div class="bt ${b.by==='hand'?'you':'party'}" ${b.claim?'':'hidden'}><b style="color:${who.col}">${who.ic} ${who.n}</b> ${esc(b.claim)}</div>
      ${b.defence===''?'':b.defence?`<div class="bt mon" style="border-color:${col}55"><b style="color:${col}">👾 ${esc(m.name)}</b> ${esc(b.defence)}
-       <span class="res ${b.dmg>0?'hit':'miss'}">${b.dmg>0?'−'+b.dmg+' HP':'held'}</span></div>`
+       <span class="res ${b.dmg>0?'hit':'miss'}">${b.dmg>0?'−'+b.dmg+' HP':'held'}</span>${b.bite?`<span class="res bit" title="What this exchange cost ${b.by==='hand'?'you':who.n}">hit back −${b.bite} ♥</span>`:''}</div>`
       :`<div class="bt pend2">👾 composing an answer…</div>`}`; }).join('')+`</div>`; }
 /* Every button that spends a turn is built here, so "not now" looks the same
    everywhere: greyed out, with the reason on hover. The server still decides. */
@@ -268,6 +273,7 @@ function actBtn(label, cost, js, cls){
   const why = S.status!=='open' ? 'This delve is finished.'
             : auto() ? 'SnarkGirl is playing your turns. Turn Auto off to take over.'
             : !myTurn() ? 'The party is acting. Your turn is next.'
+            : lastStand()&&cost ? 'This is the last stand. Call it, banish it, heal somebody, or finish.'
             : me().ap<cost ? `Costs ${cost} AP and you have ${me().ap}.` : '';
   return `<button class="${cls||''}" ${why?`disabled title="${why}"`:''} onclick="event.stopPropagation();${js}">${label}
     <i>${cost?cost+' AP':'free'}</i></button>`; }
@@ -284,7 +290,8 @@ function btns(m){
     if(!m.hand) out.push(actBtn('🙋 ask for help',1,`askHelp(${m.id})`)); }
   else if(!myFight()) out.push(actBtn('⚔️ engage, ends your turn',2,`openAttack(${m.id},true)`,'go'));
   if(!testOn(m)) out.push(actBtn((m.wants||[]).length?`🧪 test it, like ${m.wants.map(w=>nameOf(w).n).join(' and ')} said`:'🧪 test it, ends your turn',1,`openTest(${m.id})`,(m.wants||[]).length?'go':''));
-  if(mine) out.push(actBtn('🏳️ flee',1,`act('flee',{monster:${m.id}})`), actBtn('🔥 banish',1,`banish(${m.id})`));
+  if(lastStand()) out.push(actBtn('🔥 banish',0,`banish(${m.id})`));
+  else if(mine) out.push(actBtn('🏳️ flee',1,`act('flee',{monster:${m.id}})`), actBtn('🔥 banish',1,`banish(${m.id})`));
   return out.join('')+ask; }
 const amended = m => (m.amended||[]).map(a=>{ const was=[a.was.ttl,a.was.why,a.was.cleared].filter(Boolean).join(' ');
   return `<div class="why amd">${Object.keys(a.was).length?'✏️ Reworded':'✔️ Stands as written'}: ${esc(a.because)}${was?`<br><s>${esc(was)}</s>`:''}</div>`; }).join('');
@@ -332,20 +339,32 @@ function board(){
       ${(S.eng||{})[String(m.id)]?'<span class="chip" style="background:#3a1a1a;color:#ff8f8f">⚔️ engaged</span>':''}
       ${m.hand?'<span class="chip" style="background:#3a2d15;color:#e8b44a">✋only you</span>':''}
       ${m.st==='slain'?`<span class="chip" style="background:#1d3326;color:#7ddb8f">💀 ${sg} signed</span>`:''}
-      ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled · no loss</span>':''}
+      ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled</span>':''}
       ${testOn(m)?`<span class="chip" style="background:#12302a;color:#7ddb8f">🧪 ${testOn(m).parked?'test parked':'testing '+clock(testOn(m).at)}</span>`:(m.tests||[]).length?`<span class="chip" style="background:#12302a;color:${TV2[m.tests.at(-1).verdict][1]}">🧪 ${TV2[m.tests.at(-1).verdict][0].toLowerCase()}</span>`:''}${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
-      ${sel===m.id||cornered(m)||(S.eng||{})[String(m.id)]==='hand'&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
+      ${sel===m.id||cornered(m)||lastStand()&&alive(m)||(S.eng||{})[String(m.id)]==='hand'&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
     + (ban.length?`<div class="banbox" onclick="this.classList.toggle('open')">
         🔥 <b>${ban.length} banished</b> — not worth fixing<span style="float:right;opacity:.6">show</span>
         <div class="banlist">${ban.map(m=>`<div>${esc(m.name)} — <i>${esc((verdictOf(m)||{}).note||'no reason given')}</i></div>`).join('')}</div></div>`:''); }
 
+function useOn(k){ const it=S.items[k];
+  document.getElementById('sheet').innerHTML=`
+   <div class="h"><div class="av" style="background:#1d1811;border-color:#4a3a1e">${it.ic||'🎁'}</div>
+    <div><div class="nm" style="color:var(--gold)">${esc(it.n)}</div><div class="tg3">${esc(it.use||'')}</div></div></div>
+   <div class="exhl" style="margin-top:14px">${it.armor?'Who wears it?':'Who gets it?'}</div>
+   <div>${[me(),...crewOf()].filter(p=>it.armor?it.worn!==p.id:it.ap||p.hp<p.hpmax).map(p=>
+     `<button class="pick" onclick="closeSheet();act('item',{item:${jsq(k)},to:'${p.id}'})"><span class="pi">${p.ic}</span>
+      <span class="pb"><b style="color:${p.col}">${p.n}</b><i>${isDown(p)?'Down. This gets them back in the fight.':esc(p.tag)}</i></span><span class="pap">${hearts(p)}</span></button>`).join('')
+     ||'<div class="bl">Everyone is at full health. Keep it.</div>'}</div>
+   <button class="cl" onclick="closeSheet()">never mind</button>`;
+  ov.classList.add('on'); }
 function renderBag(){
   const ks=Object.keys(S.items||{}); gc.textContent=ks.length||'';
   document.getElementById('bag').innerHTML = ks.length ? ks.map(k=>{ const it=S.items[k];
     return `<div class="item ${it.equipped?'eq':''}"><div class="ii">${it.ic||'🎁'}</div><div class="ib">
       <div class="iname">${esc(it.n)}${it.qty>1?' ×'+it.qty:''}${it.equipped?'<span class="eqt">EQUIPPED</span>':''}</div>
       <div class="iuse">${esc(it.use||'')}</div><div class="ifrom">dropped by ${esc(it.from||'?')}</div></div>
-      ${it.kind==='accessory'?'<span class="iq">always on</span>':actBtn('Use',0,`act('item',{item:${jsq(k)}})`,'use')}</div>`; }).join('')
+      ${it.kind==='accessory'?it.armor?actBtn(`🛡️ ${it.worn==='hand'?'on you':'on '+nameOf(it.worn).n}`,0,`useOn(${jsq(k)})`,'use'):'<span class="iq">always on</span>'
+        :actBtn('Use',0,it.hp&&me().hp!==undefined?`useOn(${jsq(k)})`:`act('item',{item:${jsq(k)}})`,'use')}</div>`; }).join('')
     : `<div class="empty2">Pack is empty. Monsters drop loot when they are <b>slain</b> — not when they flee.</div>`; }
 
 /* ===================== banter ===================== */
@@ -362,7 +381,7 @@ const testAsk = e => { const m=mon(e.test); if(!m) return '';
   if(!alive(m)||!(m.wants||[]).length) return '';
   return `<div class="offers">${actBtn('🧪 Test it',1,`openTest(${m.id})`)}</div>`; };
 const later = e => (S.mail||[]).filter(x=>x.id===e.msg&&!(S.typing||[]).includes(x.to)).map(x=>{ const p=nameOf(x.to);
-  const when = S.turn==='hand' ? 'will answer once you end your turn'
+  const when = isDown(P()[x.to]) ? 'is back at the tavern, and did not answer' : S.turn==='hand' ? 'will answer once you end your turn'
     : S.phase==='huddle' ? 'is in the huddle, and will answer before your turn' : 'is out exploring, and will answer at the huddle';
   return `<div class="later" style="--c:${p.col}">${p.ic} ${p.n} ${when}.</div>`; }).join('');
 function dlgR(){
@@ -413,6 +432,13 @@ function narrate(){
   const weak=up.filter(m=>!(S.eng||{})[String(m.id)]&&!cornered(m))[0];
   const n=st=>(S.monsters||[]).filter(m=>m.st===st).length;
   const waitingOnYou=corn.filter(m=>!signersOf(m.id).hand), bits=[];
+  if(lastStand()) return `<em class="ls">This is the last stand.</em> ${isDown(me())?'You are out of HP.':'Everyone beside you is down.'} `
+    +(waitingOnYou.length?`${waitingOnYou.map(ref).join(', ')} ${waitingOnYou.length>1?'are':'is'} cornered: <em>call it</em> if it is a real bug. `:'')
+    +(up.length?'Banish what is not worth telling the author. Anything else you can add to the review as a question. Then finish.':'Nothing is left standing. Time to finish.')
+    +(Object.values(S.items||{}).some(i=>i.hp)?' Or drink something, and fight on.':'')
+    +`<span class="tally">${n('slain')} slain · ${n('fled')} fled · ${up.length} standing</span>`;
+  const soon=up.filter(m=>me().hp!==undefined&&!cornered(m)&&!testOn(m)&&S.round+1-(m.moved||S.round)>=2);
+  if(soon.length) bits.push(`${soon.slice(0,3).map(ref).join(', ')}${soon.length>3?` and ${soon.length-3} more`:''} ${soon.length>1?'have':'has'} been left alone too long, and will <em>attack</em> when you end your turn.`);
   if(waitingOnYou.length) bits.push(`${waitingOnYou.map(ref).join(', ')} ${waitingOnYou.length>1?'are':'is'} <em>cornered</em> and waiting on your word.`);
   if(fight&&!cornered(fight)) bits.push(`You are <em>in a fight</em> with ${ref(fight)}, ${fight.hp}/${fight.max} HP.`
     +(fight.hand?' Only a live run can hurt it.':''));
@@ -439,6 +465,7 @@ function lanes(){
     : ['The party has scattered','All at once, and nobody can see what the others found yet.'];
   const lane=p=>{ const mine=(S.progress||[]).filter(x=>x.who===p.id), last=mine[mine.length-1], prev=mine[mine.length-2];
     const run=last&&last.st==='run', back=last&&!run;
+    if(isDown(p)) return `<div class="lane fallen" style="--c:${p.col}"><span class="ring"><span>💔</span></span><div><b>${p.n}</b><span class="now2">back at the tavern</span></div></div>`;
     return `<div class="lane ${run?'run':back?'done':''}" style="--c:${p.col}">${run&&!renderDM.stall?ring(p.ic):`<span class="ring"><span>${p.ic}</span></span>`}
       <div><b>${p.n}</b> ${run?clock(mine[0].at)+(p.limit?` <span class="clk2">of ${Math.floor(p.limit/60)}:${String(Math.round(p.limit%60)).padStart(2,'0')}</span>`:''):''}<span class="now2">${last?esc(last.t)+(back?' ✓':''):'packing their bag'}</span>
       ${run&&prev?`<span class="was">✓ ${esc(prev.t)}</span>`:''}</div></div>`; };
@@ -455,7 +482,7 @@ function toggleAuto(){ if(auto()){ act('auto',{on:false}); return; }
     <div><div class="nm">Auto</div><div class="tg3">sit back and watch</div></div></div>
    <div class="bl" style="margin-top:12px"><b>SnarkGirl plays your turns.</b> She picks fights, argues, tests things for real and signs, using your AP and your items. Everything she does in your seat is marked 🤖, and anything she signs says so in the review.</div>
    <div class="bl" style="margin-top:9px"><b>She will not</b> finish the delve, post a review, file anything, or touch a shared or live system. Tests run the PR author’s code on this machine, in a throwaway copy.</div>
-   <div class="bl" style="margin-top:9px;color:var(--dim)">Turn it off whenever you like. She stops by herself when there is nothing left worth doing, or after 6 rounds.</div>
+   <div class="bl" style="margin-top:9px;color:var(--dim)">It stays on until you turn it off, or until the delve is over: the last stand, or nothing left to fight.</div>
    <div style="display:flex;gap:7px;margin-top:14px">
     <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="closeSheet();act('auto',{on:true})">Let her play</button>
     <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">never mind</button></div>`;
@@ -467,14 +494,14 @@ function renderDM(){
   renderDM.stall=stalled();
   dmhead.innerHTML=mine ? (renderDM.stall?gone():'')+`<div class="av">🕯️</div><div class="nar">${linkify(narrate())}</div>` : over ? epilogue() : auto()&&S.turn==='hand' ? (renderDM.stall?gone():'')+herTurn() : lanes();
   autob.hidden=over; autob.setAttribute('aria-checked',auto()); autob.classList.toggle('on',auto()); document.body.classList.toggle('auto',auto());
-  apbar.innerHTML=`${'◆'.repeat(m.ap)}${'◇'.repeat(Math.max(0,m.apmax-m.ap))} <b>${m.ap}</b>/${m.apmax} AP · R${S.round}`;
-  finb.hidden=over; finb.classList.toggle('glow',mine&&caveClear()); presence();
+  apbar.innerHTML=`${m.hp===undefined?'':hearts(m)+' · '}${'◆'.repeat(m.ap)}${'◇'.repeat(Math.max(0,m.apmax-m.ap))} <b>${m.ap}</b>/${m.apmax} AP · R${S.round}`;
+  finb.hidden=over; finb.classList.toggle('glow',mine&&(caveClear()||lastStand())); presence();
   turnp.textContent=over?'finished':mine?'your turn':auto()&&S.turn==='hand'?'your turn, on auto':S.phase==='huddle'?'party huddle':'party acting';
   turnp.className='turnpill '+(mine?'you':'them');
-  endb.disabled=!mine; endb.hidden=over; endb.textContent=mine?'⏭️ End turn':auto()?'🤖 On auto':'⏳ Not your turn';
+  endb.disabled=!mine||lastStand(); endb.hidden=over; endb.textContent=mine?(lastStand()?'🕯️ Last stand':'⏭️ End turn'):auto()?'🤖 On auto':'⏳ Not your turn';
   endb.title=mine?`You keep your ${m.ap} AP and gain 1 next round.`:'You can still steer from Banter.';
-  runb.disabled=!mine||m.ap<1; runb.title=mine?'Run a command in the PR worktree. Only you can.':'The party is acting. Your turn is next.';
-  document.querySelectorAll('.needturn').forEach(b=>{ b.disabled=!mine; });
+  runb.disabled=!mine||m.ap<1||lastStand(); runb.title=mine?'Run a command in the PR worktree. Only you can.':'The party is acting. Your turn is next.';
+  document.querySelectorAll('.needturn').forEach(b=>{ b.disabled=!mine||lastStand(); });
   qi.placeholder=mine?'say something…  @someone  #file:line':'interject, steer her mid-turn…';
   const cb=qi.closest('.chatbox'); if(cb) cb.classList.toggle('steer',!mine);
   sendb.textContent=mine?'Say':'Steer';
@@ -486,7 +513,7 @@ const LINES=[
  {ic:'🧩',t:'What happens when…',h:'Push an edge case at it.'},
  {ic:'🔗',t:'This also touches…',h:'Connect it to another room. Only you can.'},
  {ic:'📐',t:'The contract says…',h:'Hold it against its own docs or tests.'},
- {ic:'🙅',t:'Actually, I think it’s fine because…',h:'Argue the DEFENCE. If you are right it flees — free.'}];
+ {ic:'🙅',t:'Actually, I think it’s fine because…',h:'Argue the DEFENCE. If you are right, it flees.'}];
 function openAttack(id,opening){ const m=mon(id); if(!m) return;
   const col=alive(m)?SEV[m.sev]:'#8a8a8a';
   document.getElementById('sheet').innerHTML=`
@@ -501,7 +528,7 @@ function openAttack(id,opening){ const m=mon(id); if(!m) return;
    <div class="exhl" style="margin-top:14px">${opening?'How do you open?':'Your move'}</div>
    <div class="atklines">${LINES.map((l,i)=>`<button class="atk" onclick="pickLine(${i})"><span>${l.ic}</span><b>${l.t}</b></button>`).join('')}</div>
    <textarea id="atk" class="atkbox" placeholder="…say it in your own words."></textarea>
-   <div class="hintline">It answers in the author’s voice and argues honestly. If its defence holds, it <b>flees</b>, and you lose nothing.${opening?' <b>This ends your turn.</b> You get your answer before your next one, and the party may join in.':''}</div>
+   <div class="hintline">It answers in the author’s voice and argues honestly. ${me().hp===undefined?'If its defence holds, it <b>flees</b>, and you lose nothing.':`Win or lose, it <b>hits back for ${BITE[m.sev]} HP</b>, and you have ${me().hp}. Only a kill drops something to heal with.`}${opening?' <b>This ends your turn.</b> You get your answer before your next one, and the party may join in.':''}</div>
    <div style="display:flex;gap:7px;margin-top:10px">
     <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="sendAttack(${id},${!!opening})">${opening?'Engage · 2 AP':'Press it · 1 AP'}</button>
     <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">back off</button></div>`;
@@ -517,14 +544,15 @@ function askHelp(id){ const m=mon(id);
    <div class="h"><div class="av" style="background:#17323a;border-color:var(--cy)">🙋</div>
     <div><div class="nm" style="color:var(--cy)">Call for help</div>
     <div class="tg3">against ${esc(m.name)} · 1 AP · they answer on their own turn</div></div></div>
-   <div style="margin-top:14px">${(S.party||[]).filter(p=>p.id!=='hand').map(p=>
+   <div style="margin-top:14px">${crewOf().filter(p=>!isDown(p)).map(p=>
      `<button class="pick" onclick="act('help',{monster:${id},to:'${p.id}'});closeSheet()">
       <span class="pi">${p.ic}</span><span class="pb"><b style="color:${p.col}">${p.n}</b><i>${esc(p.blurb)}</i></span>
-      <span class="pap">⚡${p.ap}</span></button>`).join('')}</div>
+      <span class="pap">⚡${p.ap} ${hearts(p)}</span></button>`).join('')}</div>
    <button class="cl" onclick="closeSheet()">never mind</button>`;
   ov.classList.add('on'); }
 function callPanel(id){ const m=mon(id); const s=signersOf(id);
-  const need=[...new Set([m.by,'hand','sg'])];
+  const up=crewOf().filter(p=>!isDown(p)), by=!s[m.by]&&isDown(P()[m.by]) ? ((up.find(p=>s[p.id])||up[0]||{}).id) : m.by;   // somebody stands in for them
+  const need=[...new Set([by,'hand','sg'].filter(Boolean))];
   document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:#3a1a1a;border-color:#ff6b6b55">⚖️</div>
     <div><div class="nm" style="color:#ff6b6b">Call it on ${esc(m.name)}</div>
@@ -628,7 +656,7 @@ function sheet(id){ const p=P()[id]; if(!p) return; const mx=20;
   document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:${p.col}1a;border-color:${p.col}55">${p.ic}</div>
    <div><div class="nm" style="color:${p.col}">${p.n}</div><div class="tg3">${p.tag}</div></div>
-   <span style="flex:1"></span><span class="apbar">${'◆'.repeat(p.ap)}${'◇'.repeat(Math.max(0,p.apmax-p.ap))} <b>${p.ap}</b>/${p.apmax}</span></div>
+   <span style="flex:1"></span><span class="apbar">${'◆'.repeat(p.ap)}${'◇'.repeat(Math.max(0,p.apmax-p.ap))} <b>${p.ap}</b>/${p.apmax} ${hearts(p)}</span></div>
    <div class="sg">${(p.stats||[]).map(s=>`<div><span class="k">${s[0]}</span>
     <span class="bar"><i style="width:${(+s[1]||0)/mx*100}%;background:${p.col}"></i></span>
     <span class="v" style="color:${p.col}">${s[1]}</span></div>`).join('')}</div>
@@ -750,9 +778,10 @@ function replayLast(){ const e=(S.log||[]).filter(x=>x.beat==='kill').pop();
   if(!e){ T('Nothing has been slain yet.'); return; } BEATS=BEATS.then(()=>playBeat(e)); }
 async function playBeat(e){
   const m=mon(e.monster); if(!m) return;
+  if(e.beat==='down'){ beep('kill'); shake(); T(e.who==='hand'?'💔 You are out of HP.':`💔 ${nameOf(e.who).n} is down.`); await sleep(1200); return; }
   // a hit is a flinch, not a cutscene - and nothing interrupts someone typing
   if(e.beat==='hit' || composing()){ beep(e.beat); if(e.beat!=='flee') shake();
-    T(e.beat==='hit' ? `${nameOf(e.who).n} hits ${m.name} for ${e.dmg}` : `${m.name}: ${stLabel(m)}`);
+    T(e.beat==='hit' ? `${nameOf(e.who).n} hits ${m.name} for ${e.dmg}${e.bite?`, and takes ${e.bite}`:''}` : `${m.name}: ${stLabel(m)}`);
     await sleep(500); return; }
   sel=m.id; board(); go(m.file,m.id); await sleep(240);
   const kind=e.beat;
@@ -763,7 +792,7 @@ async function playBeat(e){
   const col = kind==='kill'?'#ff6b6b' : '#9b90b4', word = kind==='kill'?'Slain' : 'Fled';   // blackletter capitals are unreadable
   const who=nameOf(e.who);
   const sub = kind==='kill' ? `${who.ic} ${who.n} lands the killing blow · ${Object.keys(signersOf(m.id)).length} signed`
-            : 'It was never there. No kill, <b style="color:#7ddb8f">no loss</b> — the room is just empty now.';
+            : 'It was not a bug. No kill, no reward, and the room is empty now.';
   fx.innerHTML+=`<div class="beat"><div class="mname" style="color:${col}">${esc(m.name)}</div>
     <div class="sub2">${sub}</div><div class="stamp" style="color:${col}">${word}</div></div>`;
   const loot = e.loot && (S.items||{})[e.loot];
@@ -800,9 +829,10 @@ function renderAll(){
 function rail(){ rail_el.innerHTML=(S.party||[]).map((p,i)=>{
   const n=(S.monsters||[]).filter(m=>m.by===p.id&&alive(m)).length;
   return (p.id==='hand'&&i?'<div class="railsep"></div>':'')+
-   `<div class="por" data-id="${p.id}" style="background:${p.col}1a" onclick="sheet('${p.id}')" title="${p.n}">
+   `<div class="por ${isDown(p)?'fallen':''}" data-id="${p.id}" style="background:${p.col}1a" onclick="sheet('${p.id}')" title="${p.n}">
     ${p.ic}${n?`<span class="cnt">${n}</span>`:''}
     <span class="apd" style="color:${p.col}">${'◆'.repeat(p.ap)}${'◇'.repeat(Math.max(0,p.apmax-p.ap))}</span>
+    ${p.hp===undefined?'':`<span class="php" title="${p.hp} of ${p.hpmax} HP"><i style="height:${Math.max(0,p.hp/p.hpmax*100)}%" class="${p.hp<=p.hpmax/3?'low':''}"></i></span>`}
     <span class="n" style="color:${p.col}">${p.n}</span></div>`; }).join(''); }
 
 let TT; function T(m){ to.textContent=m; to.classList.add('on');
