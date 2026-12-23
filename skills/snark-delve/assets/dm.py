@@ -75,6 +75,7 @@ def wake(sid, once):
     The cursor is on disk, so re-arming neither replays an action nor skips one
     that landed while nobody was listening.
     """
+    keeper.remember(sid)
     cursor = os.path.join(delve.folder(sid), '.wake-cursor')
     try:
         with open(cursor) as fh:
@@ -335,6 +336,7 @@ def move(sid, a):
             raise B.Refused('%s is finished. `delve.py resume %s --reopen` to keep playing.' % (sid, sid))
         a.sid = sid
         if a.cmd != 'progress' or a.who == 'sg':
+            keeper.remember(sid)
             st['hands']['keeper' if keeper.ME else 'terminal'] = time.time()
         return MOVES[a.cmd](st, a)
 

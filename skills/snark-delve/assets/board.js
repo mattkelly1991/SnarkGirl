@@ -556,14 +556,15 @@ function narrate(){
 /* Nobody on the line and nothing written for a while: say so, rather than
    animating at a player who is waiting on a session that has ended. */
 const stalled = () => !!(S.call && S.call.stuck) && !S.call.on;
-async function callHer(){ document.querySelectorAll('.callher').forEach(b=>{ b.disabled=true; b.textContent='Calling…'; });
-  const x=await send1('call',{}); if(x.refused){ refuse(x.refused); renderDM(); return; } take(x.board); renderDM(); }
-function gone(){ const c=S.call||{};
-  return `<div class="ph stall" role="alert"><div><b>${c.why?'She came back, and then dropped again.':'Nobody is running the table.'}</b>
-    ${c.why?`<code>${esc(c.why)}</code>`:'The SnarkGirl in your terminal has gone quiet.'}
-    ${c.can?`<span class="hintline">This starts ${c.can==='claude'?'Claude Code':'Copilot'} in the background, on your account. After this, the table calls her by itself.</span>`
-           :`<span class="hintline">In your terminal, tell her: resume the delve for #${S.pr.number}</span>`}</div>
-    ${c.can?`<button class="callher" onclick="callHer()">🕯️ Bring her back</button>`:''}</div>`; }
+async function callHer(standin){ document.querySelectorAll('.callher').forEach(b=>b.disabled=true);
+  const x=await send1('call',{standin:!!standin}); if(x.board) take(x.board); if(x.refused) refuse(x.refused); renderDM(); }
+/* First her own window, where she still knows everything. A stand-in only when the player asks for one. */
+function gone(){ const c=S.call||{}, w=c.window||'terminal';
+  return `<div class="ph stall" role="alert"><div><b>${c.why?'The stand-in dropped out.':'SnarkGirl has gone quiet.'}</b>
+    ${c.why?`<code>${esc(c.why)}</code>`:c.said?esc(c.said):c.reach?`She is in your ${w}, and something is waiting for her.`:`Type anything in your ${w}, like “go on”, and she picks up where she was.`}
+    ${c.can?`<span class="hintline">A stand-in is a new ${c.can==='claude'?'Claude Code':'Copilot'} session in the background, on your account. She knows the board, but not what you talked about, and she cannot run tests.</span>`:''}</div>
+    <div class="callb">${c.reach?`<button class="callher" onclick="callHer()">🕯️ Wake her up</button>`:''}
+    ${c.can?`<button class="callher alt" onclick="callHer(true)">Use a stand-in</button>`:''}</div></div>`; }
 function lanes(){
   const P0=S.phase==='look'
     ? ['SnarkGirl takes a look','Everyone is back. Now she checks what somebody read and found nothing in.']

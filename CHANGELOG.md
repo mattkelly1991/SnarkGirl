@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.30.1] - 2026-12-23
+
+### Fixed
+
+- **The Delve wakes the SnarkGirl you were playing with.** "Bring her back" always
+  started a new session that knew nothing of your conversation. Now the board
+  prompts the chat she is in, by itself when something is waiting, or with **Wake her
+  up**. This needs a copilot-agent-bridge that can prompt a chat.
+- Everywhere else, the board says which window to type in. A stand-in is a separate
+  button, and says what she cannot do.
+
 ## [1.30.0] - 2026-12-23
 
 ### Added

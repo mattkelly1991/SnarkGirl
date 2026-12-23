@@ -2,7 +2,7 @@
 
     python -m unittest test_delve        # from this directory, no dependencies
 """
-import io, json, os, shutil, subprocess, sys, tempfile, time, unittest
+import http.server, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 import urllib.error, urllib.request
 
@@ -2013,6 +2013,78 @@ class Keeper(Home):
                     json.dump(st, fh)
                 keeper.tick({})
                 self.assertEqual(call.called, called)
+
+    def bridge(self, answer):
+        """A copilot-agent-bridge that gives this answer. Returns the prompts it got."""
+        got, sid = [], self.sid
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))['text']))
+                body = json.dumps(answer or {}).encode()
+                self.send_response(200 if answer else 404)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        with mock.patch.dict(os.environ, CLAUDE_CODE_SESSION_ID='c-1', BRIDGE_PORT=str(srv.server_port), BRIDGE_HOST='127.0.0.1'):
+            keeper.remember(sid)
+        keeper.WOKEN.clear()
+        return got
+
+    def test_the_real_one_is_woken_in_her_own_window(self):
+        got = self.bridge({'prompted': True})
+        self.age(turn='party')
+        with mock.patch.object(keeper, 'call') as call:
+            keeper.tick({self.sid: time.time()})
+            self.assertEqual(got, [], 'she is listening')
+            keeper.tick({})
+            self.assertEqual(got[0][0], '/claude/c-1/prompt')
+            self.assertIn('-s %s show' % self.sid, got[0][1])
+            self.age()
+            keeper.tick({})
+            self.assertEqual(len(got), 1, 'once per silence')
+            s = keeper.status(B.load(self.path), self.sid, 999)
+            self.assertEqual((s['stuck'], s['window'], s['reach']), (True, 'Copilot window', True))
+            self.assertIn('has not touched the board', s['said'])
+            self.age(hands={'terminal': time.time() + 1})
+            keeper.tick({})
+            self.assertEqual(len(got), 2, 'she was back, and went quiet again')
+            call.assert_not_called()                               # nobody asked for a stand-in
+        keeper.bring_back(self.sid)
+        self.assertEqual((len(got), jobs.last(self.sid, 'keeper')), (3, None))
+
+    def test_when_she_cannot_be_woken_it_says_what_to_do(self):
+        def refused():
+            with self.assertRaises(B.Refused) as e:
+                keeper.bring_back(self.sid)
+            return str(e.exception)
+        self.age(turn='party')
+        self.assertIn('Type anything in it', refused())
+        self.assertEqual(keeper.window(self.sid), 'terminal')
+        self.bridge(None)
+        self.assertIn('too old to wake her', refused())
+        self.bridge({'prompted': False, 'reason': 'closed'})
+        self.assertIn('is closed', refused())
+        got = self.bridge({'prompted': False, 'reason': 'busy'})
+        self.assertIn('working on it right now', refused())
+        keeper.tick({})
+        keeper.tick({})
+        self.assertEqual(len(got), 3, 'busy is no answer, so ask again')
+
+    def test_a_teammate_or_a_stand_in_is_not_mistaken_for_her(self):
+        run = lambda *a, **env: subprocess.run([sys.executable, os.path.join(HERE, 'dm.py'), *a], capture_output=True, text=True, encoding='utf-8',
+                                               env=dict(os.environ, PYTHONIOENCODING='utf-8', BRIDGE_PORT='1', **env))
+        run('say', 'sg', 'hi', CLAUDE_CODE_SESSION_ID='hers')
+        run('progress', 'reading', '--who', 'oracle', CLAUDE_CODE_SESSION_ID='theirs')
+        run('say', 'sg', 'hi', CLAUDE_CODE_SESSION_ID='standin', DELVE_KEEPER='1')
+        self.assertEqual(keeper.home(self.sid)['claude'], 'hers')
 
     def test_do_is_moves_only_and_stops_at_a_refusal(self):
         run = lambda moves: subprocess.run([sys.executable, os.path.join(HERE, 'dm.py'), 'do', json.dumps(moves)],

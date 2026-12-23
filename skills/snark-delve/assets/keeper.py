@@ -5,15 +5,20 @@ close. The board can outlive her, so the player needs a way to get her back
 without leaving it. The table server launches an agent CLI in the background,
 tells it which delve it is in, and lets it play until it is the player's move.
 
-The first call is always the player's click. After that `st['keeper']` is on
-and the table calls again by itself whenever something is waiting and nobody is
-there. One at a time, and never while the terminal SnarkGirl is on the line.
+Better than a stand-in is the real one. dm.py writes down which window she is in,
+and when that is a Copilot chat on copilot-agent-bridge, the bridge can prompt it
+again, even after it closed her for being idle. That is always tried first.
+
+The first call for a stand-in is always the player's click. After that
+`st['keeper']` is on and the table calls again by itself whenever something is
+waiting and nobody is there. One at a time, and never while the terminal
+SnarkGirl is on the line.
 
 She runs unattended next to code written by whoever opened the PR, so she gets
 very little: read-only git, files, and `delvedm`, a wrapper that can only make
 moves on a board. She cannot run the Hand's commands, post, or file anything.
 """
-import os, shutil, threading, time
+import json, os, shutil, threading, time, urllib.error, urllib.request
 
 import board as B
 import crew
@@ -25,6 +30,8 @@ IDLE = 120                       # seconds of silence before the table is called
 LIMIT = 45 * 60                  # a call that runs this long is stopped
 ME = bool(os.environ.get('DELVE_KEEPER'))      # is this process working for her
 LOCK = threading.Lock()
+WAKE_AFTER = 15                  # the bridge knows when she is still working, so there is no need to guess for long
+WOKEN = {}                       # session id -> (when we last tried to wake her, what went wrong)
 
 PROMPT = """You are SnarkGirl, Dungeon Master of a Delve in progress. Nobody was at the table, so the player called \
 you back from the board. They can only see the board: everything you say goes through it, never in your final message.
@@ -110,6 +117,75 @@ def command(name, path, st, sid, prompt):
                         ['--allow-tool', 'write(%s/moves*.json)' % folder.replace('\\', '/')]), None
 
 
+# ---------------------------------------------------------------- the real one
+def remember(sid):
+    """Which window is she in? A file of its own, so that looking does not count as a move."""
+    env = os.environ
+    claude, port = env.get('CLAUDE_CODE_SESSION_ID'), env.get('BRIDGE_PORT')
+    me = {'claude': claude, 'bridge': 'http://%s:%s' % (env.get('BRIDGE_HOST') or '127.0.0.1', port) if claude and port else None}
+    if ME or me == home(sid):
+        return
+    try:
+        with open(os.path.join(delve.folder(sid), '.window.json'), 'w', encoding='utf-8') as fh:
+            json.dump(me, fh)
+    except OSError:
+        pass
+
+
+def home(sid):
+    try:
+        with open(os.path.join(delve.folder(sid), '.window.json'), encoding='utf-8') as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def window(sid):
+    h = home(sid)
+    return 'Copilot window' if h.get('bridge') else 'Claude Code window' if h.get('claude') else 'terminal'
+
+
+def knock(sid, st):
+    """Prompt her own chat. None when that worked, 'busy' when she is at it already, else a sentence for the player."""
+    h, where = home(sid), window(sid)
+    if not h.get('bridge'):
+        return 'I cannot reach your %s from here. Type anything in it, like "go on", and she picks up where she was.' % where
+    text = ('The Delve for PR #%s is waiting for you, and your listener is gone. (This comes from the board; the player did not type it.) '
+            'Run `python "%s" -s %s show`. Post what finished and is not on the board yet before you send anyone out again, '
+            'deal with what is waiting, arm `wake` in the background, and carry on.') % (
+        st['pr'].get('number'), os.path.join(HERE, 'dm.py').replace('\\', '/'), sid)
+    try:
+        with urllib.request.urlopen(urllib.request.Request('%s/claude/%s/prompt' % (h['bridge'], h['claude']), json.dumps({'text': text}).encode(),
+                                                           {'Content-Type': 'application/json'}), timeout=5) as r:
+            got = json.load(r)
+    except urllib.error.HTTPError:
+        return 'Your copilot-agent-bridge is too old to wake her. Type anything in your %s, like "go on", and she picks up where she was.' % where
+    except (OSError, ValueError):
+        return 'The bridge behind your %s is not answering.' % where
+    if got.get('prompted'):
+        return None
+    return {'busy': 'busy', 'closed': 'The %s she was in is closed. Open that chat again, and she can be woken.' % where}.get(
+        got.get('reason'), 'The bridge no longer knows the chat she was in. Type "go on" in your %s.' % where)
+
+
+def wake_her(sid):
+    """Returns what knock() did, and shows it on the board."""
+    said = knock(sid, B.load(delve.board_path(sid)))
+    if said != 'busy':
+        WOKEN[sid] = (time.time(), said)
+    if said is None:
+        with B.transaction(delve.board_path(sid)) as st:
+            B.progress(st, 'Waking her up in your %s' % window(sid), 'sg')
+    return said
+
+
+def tried(sid, st, heard):
+    """Have we knocked since she, or the player, last did anything?"""
+    last = max([st['hands'].get('terminal', 0), heard] + [a['at'] for a in st['actions'] if not a.get('auto')])
+    return sid in WOKEN and WOKEN[sid][0] > last
+
+
+# ---------------------------------------------------------------- the stand-in
 def running(sid):
     return jobs.running(jobs.last(sid, 'keeper'))
 
@@ -149,9 +225,11 @@ def status(st, sid, quiet):
     """What the board should say about whether anyone is home."""
     c, idle = jobs.last(sid, 'keeper'), time.time() - st.get('at', 0)
     out = {'on': jobs.running(c), 'auto': bool(st.get('keeper')), 'can': (cli(st) or [None])[0],
-           'stuck': False, 'why': None}
+           'stuck': False, 'why': None, 'window': window(sid), 'reach': bool(home(sid).get('bridge')), 'said': None}
     if not out['on'] and quiet > 5 and idle > IDLE:
         out['stuck'] = needed(st, sid)
+        if tried(sid, st, time.time() - quiet):
+            out['said'] = WOKEN[sid][1] or 'I woke her up in your %s, and she has not touched the board since.' % window(sid)
     if c and not out['on'] and (c['exit'] or c['state'] in ('failed', 'lost')) and c['state'] != 'stopped':
         out['why'] = tail(sid)
     return out
@@ -165,8 +243,17 @@ def tail(sid):
         return ''
 
 
+def bring_back(sid):
+    """The player wants her, not somebody like her."""
+    if running(sid):
+        raise B.Refused('A stand-in has the table. Wait until she is done.')
+    said = wake_her(sid)
+    if said:
+        raise B.Refused('She is working on it right now, in your %s.' % window(sid) if said == 'busy' else said)
+
+
 def call(sid):
-    """Launch her. Raises Refused if somebody is already here or there is nothing to launch."""
+    """Launch a stand-in. Raises Refused if somebody is already here or there is nothing to launch."""
     with LOCK:
         if running(sid):
             raise B.Refused('She is already on her way.')
@@ -187,7 +274,7 @@ def call(sid):
                    limit=LIMIT, out=os.path.join(folder, 'keeper.log'))
         with B.transaction(delve.board_path(sid)) as st:
             st['keeper'] = True
-            B.progress(st, 'SnarkGirl is on her way back', 'sg')
+            B.progress(st, 'A stand-in SnarkGirl is on her way', 'sg')
 
 
 def tick(heard):
@@ -197,7 +284,14 @@ def tick(heard):
         if jobs.running(c):
             continue
         st = B.load(delve.board_path(sid))
-        if not st.get('keeper') or time.time() - heard.get(sid, 0) < 5 or not needed(st, sid):
+        if time.time() - heard.get(sid, 0) < 5 or not needed(st, sid):
+            continue
+        # her own window costs nothing new and needs no click, but once per silence is enough
+        if home(sid).get('bridge') and not tried(sid, st, heard.get(sid, 0)):
+            if time.time() - st.get('at', 0) > WAKE_AFTER:
+                wake_her(sid)
+            continue
+        if not st.get('keeper'):
             continue
         # her last call ended without finishing: leave it to the player, not a loop
         gave_up = c and not any(a['at'] > c['at'] for a in st['actions'])

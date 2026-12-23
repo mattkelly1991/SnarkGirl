@@ -229,7 +229,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     crew.answer_mail(st, sid, msg)
                 return self._json({'ok': True, 'board': self._board(sid, st)})
             if path == 'call':
-                keeper.call(sid)
+                keeper.call(sid) if msg.get('standin') else keeper.bring_back(sid)
                 return self._json({'ok': True, 'board': self._board(sid, B.load(file))})
             if path == 'resolve':
                 wrong = chests.resolve(sid, msg.get('chests') or [])

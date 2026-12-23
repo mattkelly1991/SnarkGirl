@@ -14,7 +14,7 @@ dm.py           SnarkGirl's moves, through the same rules
 crew.py         sends teammates out with a fixed read-only pass
 jobs.py         tests, teammates and a called-back SnarkGirl, run so no terminal owns them
 lab.py          a throwaway copy to test in, and what this machine can test with
-keeper.py       calls SnarkGirl back when nobody is at the table
+keeper.py       wakes SnarkGirl in her own window, or calls a stand-in
 plain.py        keeps characters and game words out of the posted review
 ending.py       the board as a markdown file, and as a GitHub review
 lobby.html      every delve, open or remove
@@ -29,6 +29,7 @@ Nothing is copied per session. Each delve is a folder in `~/.snarkgirl/delves`:
 <owner>-<repo>-<pr>/board.json     the ONE source of truth
 <owner>-<repo>-<pr>/terrain.txt    the briefing the DM started from
 <owner>-<repo>-<pr>/.wake-cursor   the last action SnarkGirl has seen
+<owner>-<repo>-<pr>/.window.json   which chat she is in, so the board can wake her there
 <owner>-<repo>-<pr>/visits/<n>/    earlier visits to the same PR, put away whole
 <owner>-<repo>-<pr>/jobs/          one record and one output file per job
 <owner>-<repo>-<pr>/shots/         screenshots from tests
