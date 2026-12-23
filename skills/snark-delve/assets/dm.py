@@ -329,6 +329,18 @@ def guard(sid, a):
                     '(`show` says so), or `dm.py take-over`.' % keeper.since(sid))
 
 
+# Seconds the board needs to show a move before the next one lands on top of it.
+BEAT = {'slay': 4, 'flee': 3, 'tested': 3, 'second': 2, 'add-monster': 1.5, 'hit': 1.5, 'say': 1.2, 'take': 1.2, 'propose': 1.2}
+PACE = float(os.environ.get('DELVE_PACE', '60'))       # the most a whole `do` may spend on that; 0 for none
+
+
+def pauses(cmds):
+    """How long to wait after each move, so the player can follow. Nothing waits for the last one."""
+    want = [BEAT.get(c, 0) for c in cmds[:-1]] + [0] * len(cmds[-1:])
+    squeeze = min(1, PACE / sum(want)) if sum(want) else 0
+    return [w * squeeze for w in want]
+
+
 def move(sid, a):
     guard(sid, a)
     with B.transaction(delve.board_path(sid)) as st:
@@ -491,7 +503,9 @@ def main():
             keeper.dismiss(sid)
             return print('the table is yours. Run `show` before you do anything.')
         if a.cmd == 'do':
-            for n, argv in enumerate(blob(a.json), 1):
+            moves = blob(a.json)
+            waits = pauses([str(argv[0]) if argv else '' for argv in moves])
+            for n, argv in enumerate(moves, 1):
                 m = parser().parse_args(
                     [json.dumps(x) if isinstance(x, (dict, list)) else str(x) for x in argv])
                 if m.cmd not in MOVES:
@@ -500,7 +514,8 @@ def main():
                     done = move(sid, m)
                 except B.Refused as e:
                     raise B.Refused('Move %d (%s) and everything after it was not made. %s' % (n, m.cmd, e))
-                print(done)
+                print(done, flush=True)
+                time.sleep(waits[n - 1])           # outside the lock: the player can still talk
             return
         if a.cmd == 'who':
             return who(B.load(delve.board_path(sid)))

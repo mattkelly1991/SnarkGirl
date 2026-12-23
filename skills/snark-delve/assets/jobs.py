@@ -49,6 +49,12 @@ def every(sid, kind=None):
     return sorted((r for r in recs if kind in (None, r['kind'])), key=lambda r: r['id'])
 
 
+def told(rec):
+    """Its report has been handed over. Only for one that has ended: until then the runner owns the record."""
+    rec['told'] = True
+    _write(rec)
+
+
 def last(sid, kind, **match):
     hits = [r for r in every(sid, kind) if all(str(r.get(k)) == str(v) for k, v in match.items())]
     return hits[-1] if hits else None

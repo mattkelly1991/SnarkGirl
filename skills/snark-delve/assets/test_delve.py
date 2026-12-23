@@ -14,6 +14,7 @@ import cave
 import chests
 import crew
 import delve
+import dm
 import ending
 import heroes
 import jobs
@@ -124,6 +125,27 @@ class Rules(unittest.TestCase):
         do(st, 'banish', monster=1, note='meh')
         self.refused('stays gone', do, st, 'engage', monster=1)
         self.refused('off the board', B.damage, st, 1, 1, 'delver')
+
+    def test_anything_can_be_banished_for_free(self):
+        st = self.cornered()
+        B.add_monster(st, monster(name='Untouched'))
+        B.add_monster(st, monster(name='Theirs'))
+        B.add_monster(st, monster(name='In the lab'))
+        st['eng'] = {'3': 'delver'}
+        do(st, 'test', monster=4)
+        st['turn'], B.hand(st)['ap'] = 'hand', 0
+        for i in (1, 2, 3, 4):
+            do(st, 'banish', monster=i, note='not worth it')
+        self.assertEqual((st['turn'], B.live_monsters(st), st['open'], st['eng']), ('hand', [], [], {}))
+        self.refused('stays gone', do, st, 'call', monster=1)
+
+    def test_on_auto_only_her_own_fight_can_be_banished(self):
+        st = table()
+        B.add_monster(st, monster(name='Two'))
+        st['auto'], st['eng'] = {'since': 1, 'at': 1}, {'1': 'hand'}
+        self.refused('for the Hand to say', B.play, st, 'banish', monster=2, note='x')
+        B.play(st, 'banish', monster=1, note='x')
+        self.assertTrue(B.banished(st, B.monster(st, 1)))
 
     def test_a_kill_needs_zero_hp_and_every_signature(self):
         st = table()
@@ -2219,6 +2241,19 @@ class Jobs(Home):
             delve.remove(self.sid)
 
 
+    def test_reports_are_handed_over_one_at_a_time(self):
+        self.go('import time; time.sleep(4); print("slow one")', who='ranger', round=1)
+        self.go('print("quick one")', who='oracle', round=1)
+        back, left = crew.next_back(self.sid, [])
+        self.assertEqual(([r['who'] for r in back], left), (['oracle'], ['ranger']))
+        jobs.told(back[0])
+        back, left = crew.next_back(self.sid, [])
+        self.assertEqual(([r['who'] for r in back], left), (['ranger'], []))
+        jobs.told(back[0])
+        self.assertEqual(crew.next_back(self.sid, []), ([], []))
+        self.assertEqual(len(crew.collect(self.sid, [])), 2, 'and all of it can be read again')
+
+
 class Crew(Home):
     def test_they_go_together_and_remember_each_other(self):
         sid = self.put()
@@ -2307,6 +2342,15 @@ class Crew(Home):
     def test_a_missing_report_is_noticed(self):
         self.assertTrue(crew.reported('blah {x} {"say": "hi", "findings": []}'))
         self.assertFalse(crew.reported('Walking the {perimeter} now.'))
+
+    def test_moves_made_together_are_spread_out(self):
+        self.assertEqual(dm.pauses([]), [])
+        with mock.patch.object(dm, 'PACE', 60):
+            self.assertEqual(dm.pauses(['flee', 'read', 'hit', 'hand-back']), [3, 0, 1.5, 0])
+            self.assertEqual(dm.pauses(['progress', 'slay']), [0, 0], 'nothing waits for the last one')
+            self.assertAlmostEqual(sum(dm.pauses(['take'] * 200)), 60)
+        with mock.patch.object(dm, 'PACE', 0):
+            self.assertEqual(dm.pauses(['flee', 'flee']), [0, 0])
 
     def test_ap_is_time(self):
         self.assertEqual([crew.allowance({'ap': n}) for n in (0, 3, 6)], [180, 540, 1080])

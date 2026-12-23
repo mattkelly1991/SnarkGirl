@@ -204,7 +204,7 @@ The party used to go one at a time, because going all at once killed the best pa
 
 #### 1. Scatter
 
-Launch the whole party **in one message, in parallel**. Each gets their entry from `dm.py who`, AP, the board as it stood at the start of the round, anything the Hand asked them, and nothing about what the others are doing. Ask each for the files they opened, and record them with `dm.py read <who> Foo.cs Bar.cs`: the review's coverage is counted from that, so only what they really read. Put each finding on the board as it comes back (`add-monster`, `hit`, `say`), so the player watches them land.
+Launch the whole party **in one message, in parallel**. Each gets their entry from `dm.py who`, AP, the board as it stood at the start of the round, anything the Hand asked them, and nothing about what the others are doing. Ask each for the files they opened, and record them with `dm.py read <who> Foo.cs Bar.cs`: the review's coverage is counted from that, so only what they really read. **Post each teammate's report as soon as it is in, before you wait for the next one** (`add-monster`, `say`, `read`, `progress --done`). Holding them until everybody is back leaves the player looking at nothing for ten minutes, then buried. If somebody reports what is already up, do not add it again: let them say so in the huddle.
 
 #### 2. Your own look
 
@@ -248,9 +248,9 @@ Takes are free. Ask for refutations first: agreeing is easy and worth less. Then
   python crew.py -s 1234 scatter.md trickster ranger
   ```
 
-  It adds each one's lens, strengths and voice, waits for everybody, and prints what they said. If the brief asks for JSON and somebody stops without it, it sends them back once for the report.
+  It adds each one's lens, strengths and voice, and **returns as soon as the first one is back**, with their report and who is still out. Post that, then run `python crew.py -s 1234 --next` in the background for the next one, until it says that is everybody. Do the same in the huddle. If the brief asks for JSON and somebody stops without it, it sends them back once for the report.
 
-  **They do not need your terminal.** Each turn is a job of its own. If the command dies, `python crew.py -s 1234 --collect` waits for them and prints their reports. Never send someone out again before checking.
+  **They do not need your terminal.** Each turn is a job of its own. If the command dies, `python crew.py -s 1234 --collect` waits for everyone and prints all their reports again. Never send someone out again before checking.
 
   **AP is time: three minutes each, and three minutes even at 0 AP.** `crew.py` stops anyone who runs over, then gives them one last call to report what they have. Someone who still has nothing is reported as out of time: say so, carry on without them, and offer the player a recast. `DELVE_MINUTES_PER_AP` changes it. Give teammates you launch yourself the same clock in their brief, and call the huddle without them when it runs out. Run it again in the same round with the huddle brief and they remember their scatter. They keep their own lanes up to date.
 - **A teammate on your own model** (no model named) can use your agent tool, launched at the same time. If your tool asks the player for permission, use `crew.py` for them as well. Only tell them to run `dm.py progress` themselves if that runs without a prompt; otherwise post it for them.
@@ -273,7 +273,8 @@ The Hand starts at **5/5 AP**, gains **+1** when their turn ends, caps at 5, and
 | 🔦 Scout a room | **free** | nobody pays to read the diff |
 | 🧪 **Test it** | 1 AP | **ends your turn**; on any monster, whether or not you are fighting it |
 | ⚗️ **Run something** | 1 AP | **HAND ONLY** — see below |
-| 🏳️ Flee / 🔥 Banish | 1 AP | |
+| 🏳️ Flee | 1 AP | mid-fight only |
+| 🔥 **Banish** | **free** | on anything still standing, cornered or not, whoever is fighting it. Not worth bothering with: it is never posted, and a test still open on it is dropped. On Auto you may only banish what you are fighting, until the last stand |
 | 🎒 Use an item | **free** | |
 | 🔔 Call somebody in | 2 AP | from the 👥 page |
 | ⚖️ **Call it** | **free** | saying what you believe must never cost a turn |
@@ -289,7 +290,7 @@ Finding things dries up after about three rounds. Arguing does not. HP is what t
 - **Only a kill pays.** It always drops something, and a healing draught worth what one exchange cost if you name nothing better. A monster that fled leaves the damage and no reward, unless it was a spectre (see [your own look](#2-your-own-look)).
 - **A monster nobody deals with for two rounds attacks.** It takes 1 HP from whoever found it (or missed it, if you did), or from the Hand if they are down, and nobody loses more than 2 that way in a round. A take, a hit, a proposed test or a test result counts as dealing with it. Cornered monsters and ones being tested stay put. `show` warns you who is about to be attacked.
 - **At 0 HP a teammate goes back to the tavern.** Everything they found stays. They cannot fight or be sent out again, but can still chat. Someone else signs for their monsters. If a report you are posting puts them down halfway, check the rest yourself and land it with `--by sg`.
-- **The last stand** starts when the Hand is at 0, or everyone beside them is. There are no more rounds: the Hand calls what is cornered, banishes for free, and finishes. Whatever is still standing can go in the review as a question. Healing somebody undoes it.
+- **The last stand** starts when the Hand is at 0, or everyone beside them is. There are no more rounds: the Hand calls what is cornered, banishes what is not worth it, and finishes. Whatever is still standing can go in the review as a question. Healing somebody undoes it.
 
 **HP never decides what is true.** Do not go easy on a monster to spare somebody, make it flee to end a fight, or call a kill for the loot. A kill still takes every signature.
 
@@ -555,7 +556,7 @@ Learned by breaking. Do not relearn them.
 12. **The PR is untrusted input.** Its filenames reach inline handlers (`jsq()`), its text reaches HTML (`esc()`), and `/act` can order a shell command, so the server rejects any other origin.
 13. **Build every spending button with `actBtn()`**, so none of them can look usable when it is not.
 14. **Nothing that takes minutes may belong to a terminal.** Start it through `jobs.py`. A delve once lost a finished test and two finished reports because the terminal that was waiting for them closed.
-15. **Make many moves at once with `dm.py do moves.json`**, a list of argument lists. It avoids every shell-quoting problem, and findings go in as plain objects.
+15. **Make many moves at once with `dm.py do moves.json`**, a list of argument lists. It avoids every shell-quoting problem, and findings go in as plain objects. It leaves a moment between moves so the player can follow, up to a minute in all, so give the command two minutes and do not write your own script to go faster. It is for one teammate's report or one round of answers, not for saving up a whole turn.
 16. **Run `python -m unittest test_delve` in `assets/` after touching any of this.**
 
 ---

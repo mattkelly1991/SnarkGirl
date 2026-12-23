@@ -31,7 +31,7 @@ COST = {
     'run': 1,
     'test': 1,       # and ends your turn - find out for real whether a monster is one
     'flee': 1,
-    'banish': 1,
+    'banish': 0,     # free, on anything standing - not everything is worth a fight
     'item': 0,       # free - loot is for when you need it
     'call': 0,       # free - saying what you believe must never cost a turn
     'endturn': 0,
@@ -499,10 +499,6 @@ def summon(st, act):
         st['mail'].append({'id': act['id'], 'to': p['id'], 'text': act['text']})
 
 
-def cost(st, kind):
-    return 0 if kind == 'banish' and last_stand(st) else COST[kind]
-
-
 def _check(st, act, kind):
     """Raise Refused unless this action is legal right now."""
     def said(k):
@@ -587,8 +583,10 @@ def _check(st, act, kind):
         elif kind == 'test':
             if testing(st, m):
                 raise Refused('%s is already being tested.' % m['name'])
-        elif st['eng'].get(str(m['id'])) != 'hand' and not (kind == 'banish' and last_stand(st)):
+        elif st['eng'].get(str(m['id'])) != 'hand' and kind != 'banish':
             raise Refused('You are not in that fight.')
+        elif st['eng'].get(str(m['id'])) != 'hand' and act.get('auto') and not last_stand(st):
+            raise Refused('Not on auto. What is not worth a fight is for the Hand to say.')
 
         if kind in ('strike', 'help') and cornered(m):
             raise Refused('%s has nothing left to say. Call it, flee, or banish it.' % m['name'])
@@ -645,7 +643,7 @@ def _check(st, act, kind):
             raise Refused('The table seats %d. Say who goes home instead.' % P.MAX_PARTY)
 
     ap = hand(st)['ap']
-    if ap < cost(st, kind):
+    if ap < COST[kind]:
         if kind == 'engage':
             raise Refused('Opening a fight costs %d AP - you have %d. End the turn.'
                           % (COST[kind], ap))
@@ -664,7 +662,7 @@ def apply(st, act):
     _check(st, act, kind)
 
     me = hand(st)
-    spent = cost(st, kind)
+    spent = COST[kind]
     me['ap'] -= spent
     act['spent'] = spent
     act['id'] = max([a['id'] for a in st['actions']] + [0]) + 1
@@ -744,6 +742,7 @@ def apply(st, act):
 
     elif kind == 'banish':
         st['eng'].pop(mid, None)
+        st['open'] = [o for o in st['open'] if o is not testing(st, m)]      # nobody needs that answer now
         st['verdicts'][mid] = {'v': 'banished', 'note': act.get('note', '')}
         note(st, 'hand', 'Banished %s.' % m['name'], icon='\U0001F525', monster=m['id'])
 

@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.30.3] - 2026-12-23
+
+### Changed
+
+- **The Delve lets you banish anything, for free.** The button is on every monster
+  still standing, cornered ones included, not only on the one you are fighting.
+  A test still open on it is dropped. On Auto, SnarkGirl can only banish what she
+  is fighting, until the last stand.
+- **The Delve happens as it happens.** Each teammate's report goes on the board when
+  they are back, not when the slowest one is. `crew.py` returns after the first
+  report, and `--next` waits for the next.
+- **Moves made together land one after another**, a second or more apart and up to a
+  minute in all, instead of all within a second.
+- **A burst of news makes one sound, not one each.** Fights no longer pull you to
+  another file, a page that has fallen behind sums up what it missed, and Banter
+  stays where it is while you are scrolled up reading.
+
 ## [1.30.2] - 2026-12-23
 
 ### Fixed

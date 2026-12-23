@@ -19,7 +19,8 @@ let PEND = [];                // your messages, shown before the server confirms
 let down = false;             // did the last poll fail
 let shown = null;             // which file's code is on screen
 let OPEN = new Set();         // findings the reader has expanded
-let BEATS = Promise.resolve();
+let BEATS = [], playing = false;   // fights waiting to be shown
+let lastNews = 0;             // when the table last said something
 
 const P   = () => Object.fromEntries((S.party||[]).map(p => [p.id, p]));
 const me  = () => (S.party||[]).find(p => p.id === 'hand') || {ap:0, apmax:5};
@@ -350,8 +351,8 @@ function btns(m){
     if(!m.hand) out.push(actBtn('🙋 ask for help',1,`askHelp(${m.id})`)); }
   else if(!myFight()) out.push(actBtn('⚔️ engage, ends your turn',2,`openAttack(${m.id},true)`,'go'));
   if(!testOn(m)) out.push(actBtn((m.wants||[]).length?`🧪 test it, like ${m.wants.map(w=>nameOf(w).n).join(' and ')} said`:'🧪 test it, ends your turn',1,`openTest(${m.id})`,(m.wants||[]).length?'go':''));
-  if(lastStand()) out.push(actBtn('🔥 banish',0,`banish(${m.id})`));
-  else if(mine) out.push(actBtn('🏳️ flee',1,`act('flee',{monster:${m.id}})`), actBtn('🔥 banish',1,`banish(${m.id})`));
+  if(mine&&!lastStand()) out.push(actBtn('🏳️ flee',1,`act('flee',{monster:${m.id}})`));
+  out.push(actBtn('🔥 banish',0,`banish(${m.id})`));
   return out.join('')+ask; }
 const amended = m => (m.amended||[]).map(a=>{ const was=[a.was.ttl,a.was.why,a.was.cleared].filter(Boolean).join(' ');
   return `<div class="why amd">${Object.keys(a.was).length?'✏️ Reworded':'✔️ Stands as written'}: ${esc(a.because)}${was?`<br><s>${esc(was)}</s>`:''}</div>`; }).join('');
@@ -458,8 +459,7 @@ const later = e => (S.mail||[]).filter(x=>x.id===e.msg&&!(S.typing||[]).includes
   return `<div class="later" style="--c:${p.col}">${p.ic} ${p.n} ${when}.</div>`; }).join('');
 function dlgR(){
   const L=(S.log||[]).concat(PEND), box=dlg;
-  const follow = L.length!==dlgR.n || box.scrollHeight-box.scrollTop-box.clientHeight<60;
-  dlgR.n=L.length;
+  const follow = dlgR.stick!==false, at = box.scrollTop;      // scrolled up to read? Then stay there
   dlg.innerHTML = L.map(e=>{
     const who = e.who==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : nameOf(e.who);
     const body = e.kind==='turn'
@@ -483,7 +483,7 @@ function dlgR(){
           <div class="bub"><i></i><i></i><i></i></div></div></div>`; }).join('');
   if(document.getElementById('p-banter').classList.contains('on')||dlgR.read===undefined) dlgR.read=(S.log||[]).length;
   qn2.textContent = Math.max(0,(S.log||[]).length-dlgR.read) || '';
-  if(follow) scrollBanter(); }
+  if(follow) scrollBanter(); else box.scrollTop=at; }
 const scrollBanter = () => requestAnimationFrame(()=>{ dlg.scrollTop=dlg.scrollHeight; });
 function pane(p){ document.querySelectorAll('.rt').forEach(b=>b.classList.toggle('on',b.dataset.p===p));
   document.querySelectorAll('.pane').forEach(d=>d.classList.toggle('on',d.id==='p-'+p));
@@ -935,7 +935,22 @@ const composing = () => document.querySelector('.cmp') || ov.classList.contains(
 function shake(){ const a=document.querySelector('.app'); a.classList.add('shake');
   setTimeout(()=>a.classList.remove('shake'),400); }
 function replayLast(){ const e=(S.log||[]).filter(x=>x.beat==='kill').pop();
-  if(!e){ T('Nothing has been slain yet.'); return; } BEATS=BEATS.then(()=>playBeat(e)); }
+  if(!e){ T('Nothing has been slain yet.'); return; }
+  const m=mon(e.monster); if(m){ sel=m.id; board(); go(m.file,m.id); }
+  BEATS.push(e); playBeats(); }
+/* One at a time, and never by moving the reader to another file. When the page
+   has fallen behind, it says what happened instead of acting all of it out. */
+async function playBeats(){
+  if(playing) return; playing=true;
+  while(BEATS.length){
+    try { await (BEATS.length>3 ? recap(BEATS.splice(0)) : playBeat(BEATS.shift())); } catch(e){} }
+  playing=false; }
+async function recap(es){
+  const n=(...k)=>es.filter(e=>k.includes(e.beat)).length;
+  beep(n('kill')?'kill':n('flee')?'flee':'hit');
+  T('⚔️ '+[[n('kill'),'slain'],[n('flee'),'fled'],[n('hit'),'hit'],[n('ambush'),'attacked'],[n('down'),'down'],[n('chest','mimic'),'opened']]
+    .filter(x=>x[0]).map(x=>x.join(' ')).join(' · '));
+  await sleep(2600); }
 async function playBeat(e){
   if(e.beat==='chest'){ beep('loot'); T(e.wrong?`👻 False positive caught: ${e.wrong} was wrong!`:e.icon+' A chest is open.'); await sleep(900); return; }
   const m=mon(e.monster); if(!m) return;
@@ -946,7 +961,6 @@ async function playBeat(e){
   if(e.beat==='hit' || composing()){ beep(e.beat); if(e.beat!=='flee') shake();
     T(e.beat==='hit' ? `${nameOf(e.who).n} hits ${m.name} for ${e.dmg}${e.bite?`, and takes ${e.bite}`:''}` : `${m.name}: ${stLabel(m)}`);
     await sleep(500); return; }
-  sel=m.id; board(); go(m.file,m.id); await sleep(240);
   const kind=e.beat;
   fx.classList.add('on'); fx.innerHTML=`<div class="vig ${kind}"></div>`;
   beep(kind);
@@ -985,8 +999,8 @@ function renderAll(){
   if(lastLog===null||L.length<lastLog) lastLog=L.length;          // opening the page is not news
   if(L.length>lastLog){
     const fresh=L.slice(lastLog); lastLog=L.length;
-    if(fresh.some(e=>e.who!=='hand')) beep('banter');
-    fresh.filter(e=>e.beat).forEach(e=>{ BEATS=BEATS.then(()=>playBeat(e)).catch(()=>{}); }); }
+    if(fresh.some(e=>e.who!=='hand')){ if(Date.now()-lastNews>8000) beep('banter'); lastNews=Date.now(); }      // one for the lot, not one each
+    BEATS.push(...fresh.filter(e=>e.beat)); playBeats(); }
   if(lastTurn==='party'&&S.turn==='hand') beep('turn');
   lastTurn=S.turn; }
 function rail(){ rail_el.innerHTML=(S.party||[]).filter(p=>!p.home).map((p,i)=>{
@@ -1013,7 +1027,7 @@ setInterval(()=>{ document.querySelectorAll('.clk').forEach(c=>{ c.textContent=s
  }, 1000);
 /* Stay at the newest message when anything changes size (fonts arriving, the
    strip growing), unless the reader has scrolled up to read. */
-(function(){ const p=dlg; let stick=true;
-  p.addEventListener('scroll',()=>{ stick=p.scrollHeight-p.scrollTop-p.clientHeight<60; });
-  const ro=new ResizeObserver(()=>{ if(stick) p.scrollTop=p.scrollHeight; }); ro.observe(p); if(document.fonts) document.fonts.ready.then(()=>{ if(stick) p.scrollTop=p.scrollHeight; }); })();
+(function(){ const p=dlg, end=()=>{ if(dlgR.stick!==false) p.scrollTop=p.scrollHeight; };
+  p.addEventListener('scroll',()=>{ if(p.clientHeight) dlgR.stick=p.scrollHeight-p.scrollTop-p.clientHeight<60; });
+  new ResizeObserver(end).observe(p); if(document.fonts) document.fonts.ready.then(end); })();
 pullState().then(events);

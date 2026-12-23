@@ -9,10 +9,15 @@ own Copilot session instead, with a pass decided up front: read files in the PR
 worktree, read-only git, and `lane`, which updates their line on the board and
 nothing else. Whatever is not on the pass is refused without asking anybody.
 
-It waits for all of them, then prints what each one said. They do not depend on it:
-each turn is a job of its own (jobs.py), so if this command dies they carry on, and
+It returns as soon as one of them is back, prints what they said, and names who is
+still out, so the player sees it now and not when the slowest is done:
 
-    python crew.py -s 4570 --collect                       # wait for them again, and print
+    python crew.py -s 4570 --next                          # wait for the next one back
+
+They do not depend on it: each turn is a job of its own (jobs.py), so if this command
+dies they carry on, and
+
+    python crew.py -s 4570 --collect                       # wait for everyone, and print it all again
 
 The same goes for whoever sits down next. The second brief in a
 round continues the same sessions, so a huddle remembers the scatter.
@@ -475,12 +480,27 @@ def dispatch(sid, who, text):
     return out
 
 
-def collect(sid, who):
+def sent(sid, who):
+    """Everyone's latest turn this round."""
     st = B.load(delve.board_path(sid))
     newest = {r['who']: r for r in jobs.every(sid, 'crew') if r['round'] == st['round'] and (not who or r['who'] in who)}
     if not newest:
         raise B.Refused('Nobody was sent out this round.')
-    return jobs.wait(list(newest.values()))
+    return list(newest.values())
+
+
+def collect(sid, who):
+    return jobs.wait(sent(sid, who))
+
+
+def next_back(sid, who):
+    """(whoever is back and has not been handed over yet, who is still out). Waits until there is somebody."""
+    while True:
+        recs = [r for r in sent(sid, who) if not r.get('told')]
+        back = [r for r in recs if r['state'] != 'running']
+        if back or not recs:
+            return back, [r['who'] for r in recs if r['state'] == 'running']
+        time.sleep(0.5)
 
 
 def main():
@@ -489,6 +509,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-s', '--session')
     ap.add_argument('--collect', action='store_true', help='launch nobody: wait for whoever is out, and print their reports')
+    ap.add_argument('--next', action='store_true', help='launch nobody: wait for the next one back, and print their report')
     ap.add_argument('--models', action='store_true', help='list the models that can be launched from here')
     ap.add_argument('--here', action='store_true', help=argparse.SUPPRESS)      # the job itself: do the work in this process
     ap.add_argument('brief', nargs='?', help='a file: what every one of them should do')
@@ -498,8 +519,11 @@ def main():
         return print('\n'.join(models()) or 'Neither claude nor copilot is installed here.')
     try:
         sid = delve.find(a.session)
+        names, out, left = [w for w in [a.brief, *a.who] if w], None, []
         if a.collect:
-            out = collect(sid, [w for w in [a.brief, *a.who] if w])
+            out = collect(sid, names)
+        elif a.next:
+            pass
         elif not a.brief or not a.who:
             raise B.Refused('Say which brief, and who gets it.')
         else:
@@ -511,10 +535,19 @@ def main():
                     with B.transaction(delve.board_path(sid)) as st:
                         B.progress(st, 'back at the table', w, 'done')      # nobody else may be here to say so
                 return
-            out = jobs.wait(dispatch(sid, a.who, text))
+            dispatch(sid, a.who, text)
+            names = a.who
+        if out is None:
+            out, left = next_back(sid, names)
+            if not out:
+                return print('Everybody is back, and you have all their reports.')
         for r in out:
             print(jobs.output(r).strip() if r['state'] == 'done' else jobs.describe(r) + '\n' + jobs.output(r)[-600:])
             print()
+        if not a.collect:
+            print('STILL OUT: %s. Put this on the board now, then `crew.py --next`.' % ', '.join(left) if left else 'That is everybody.', flush=True)
+            for r in out:
+                jobs.told(r)
     except (B.Refused, OSError) as e:
         sys.exit('REFUSED: %s' % e)
 
