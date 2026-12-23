@@ -5,6 +5,7 @@ delve.py        sessions: new, list, resume, finish, remove, stop
 board.py        the rules: AP, turns, engage, rulings, damage, flee, slay
 cave.py         builds a starting board from mechanical facts only
 party.py        the seven classes, who suits a PR, and how big a place it is
+heroes.py       EXP and levels, worked out from finished boards
 table.py        one server for every delve; its docstring lists the endpoints
 dm.py           SnarkGirl's moves, through the same rules
 crew.py         sends teammates out with a fixed read-only pass
@@ -27,6 +28,7 @@ Nothing is copied per session. Each delve is a folder in `~/.snarkgirl/delves`:
 <owner>-<repo>-<pr>/jobs/          one record and one output file per job
 <owner>-<repo>-<pr>/shots/         screenshots from tests
 setup/<owner>-<repo>.json          what a repo needs to run; never secrets
+heroes.json                        EXP per class and delve; outlives the delve
 reviews/<delve>-<sha>.md           saved reviews; these outlive the delve
 ```
 

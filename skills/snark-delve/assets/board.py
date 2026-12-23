@@ -497,6 +497,8 @@ def apply(st, act):
 
     elif kind == 'depart':
         st['party'] = P.assemble([(p['id'], p['model']) for p in act['party']])
+        import heroes                  # it imports us, so not at the top
+        heroes.outfit(st, act.pop('heroes', None) or {})
         st['stage'], st['level'] = 'delve', act.get('level')
         note(st, 'hand', 'Set out for the %s with %s.' % (st['place']['n'], ', '.join(
             p['n'] for p in st['party'] if p['id'] != 'hand')), icon='\U0001F6AA')
@@ -516,12 +518,12 @@ def apply(st, act):
     elif kind == 'engage':
         st['eng'][mid] = 'hand'
         st['bouts'].setdefault(mid, []).append(
-            {'claim': act['claim'], 'defence': None, 'dmg': None, 'by': 'hand'})
+            {'claim': act['claim'], 'defence': None, 'dmg': None, 'by': 'hand', **({'auto': True} if act.get('auto') else {})})
         note(st, 'hand', 'To %s: %s' % (m['name'], act['claim']), icon='⚔️', monster=m['id'])
 
     elif kind == 'strike':
         st['bouts'].setdefault(mid, []).append(
-            {'claim': act['claim'], 'defence': None, 'dmg': None, 'by': 'hand'})
+            {'claim': act['claim'], 'defence': None, 'dmg': None, 'by': 'hand', **({'auto': True} if act.get('auto') else {})})
         note(st, 'hand', act['claim'], icon='\U0001F5E1️', monster=m['id'])
 
     elif kind == 'help':
@@ -905,11 +907,12 @@ def dc(st, room):
               + min(5, r.get('commits', 0) // 5)
 
 
-def roll(st, who, stat, room):
+def roll(st, who, stat, room, again=False):
     """A perception check. Derived from the head SHA, so it cannot be fudged.
 
     The stat contributes a D&D modifier, (stat - 10) // 2. Adding the raw stat
     makes every check a foregone conclusion: 1 + 18 already beats most DCs.
+    `again` is a perk, once a delve. The second roll counts, better or worse.
     """
     p = member(st, who)
     if not p or who == 'hand':
@@ -921,6 +924,11 @@ def roll(st, who, stat, room):
     r = find_room(st, room)
     room = r['f'] if r else room
     seed = '%s|%s|%s|%s' % (st['pr'].get('sha'), who, st['round'], room)
+    if again:
+        if not p.get('rerolls'):
+            raise Refused('%s has no second roll to use.' % p['n'])
+        p['rerolls'] -= 1
+        seed += '|again'
     d = hashlib.sha256(seed.encode()).digest()[0] % 20 + 1
     mod, target = (stats[stat] - 10) // 2, dc(st, room)
     out = ('nat20' if d == 20 else 'nat1' if d == 1

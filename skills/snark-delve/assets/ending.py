@@ -276,4 +276,11 @@ def finish(sid, picks=None, note='', post=None):
         st['actions'].append({'id': max([a['id'] for a in st['actions']] + [0]) + 1,
                               'kind': 'finish', 'saved': md, 'posted': url, 'at': time.time()})
         st['ending'] = {'md': md, 'url': url, 'head': st['pr'].get('head'), 'at': time.time()}
+    import heroes
+    try:
+        got = heroes.bank(sid, st)
+    except (OSError, ValueError, AttributeError, TypeError):      # it is posted and saved; EXP is not worth failing over
+        return st['ending']
+    with B.transaction(path) as st:
+        st['ending']['xp'] = got
     return st['ending']

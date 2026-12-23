@@ -22,12 +22,15 @@ font:inherit;font-size:12.5px;cursor:pointer;text-decoration:none}
 .a .rm:hover{border-color:var(--red);color:var(--red)}
 .empty{border:1px dashed var(--line);border-radius:11px;padding:30px;text-align:center;color:var(--dim)}
 code{color:var(--cy)}
+#heroes{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}#heroes:not(:empty)::before{content:'Who you travel with';flex-basis:100%;font:600 20px var(--display);margin-top:24px}
+.he{background:var(--p);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:9px;padding:9px 13px;min-width:190px;flex:1 1 190px;max-width:270px}
+.he b{color:var(--c)}.he i{display:block;height:4px;border-radius:3px;background:#241d33;margin:7px 0 5px;overflow:hidden}.he u{display:block;height:100%;background:var(--c)}
 #err{color:var(--red);min-height:21px;margin-bottom:8px}
 @media(max-width:620px){.d{flex-direction:column;align-items:stretch}}
 </style></head><body><main>
 <h1>🕯️ The De<b>l</b>ve</h1>
 <div class="sub">Start one by telling SnarkGirl <code>delve #1234</code>. To pick one back up with her at the table, tell her <code>resume #1234</code>.</div>
-<div id="err" role="alert"></div><div id="list"></div>
+<div id="err" role="alert"></div><div id="list"></div><div id="heroes"></div>
 </main><script>
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const n=(k,one,many)=>k+' '+(k===1?one:many||one);
@@ -44,7 +47,10 @@ async function load(){ try{ L=await (await fetch('/sessions',{cache:'no-store'})
       ${e.url?` · <a href="${esc(e.url)}" target="_blank" rel="noopener">review on GitHub</a>`:''}</div></div>
       <div class="a"><a class="${done?'':'go'}" href="/d/${esc(s.id)}/">${done?'View':'Open'}</a>
       <button class="rm" onclick="rm(${i})">Remove</button></div></div>`; }).join('')
-    || '<div class="empty">No delves yet.</div>'; }
+    || '<div class="empty">No delves yet.</div>';
+  try{ const H=await (await fetch('/heroes',{cache:'no-store'})).json();
+    heroes.innerHTML=H.map(h=>`<div class="he" style="--c:${h.col}">${h.ic} <b>${esc(h.n)}</b> level ${h.lv}<i><u style="width:${(h.xp-h.floor)/(h.next-h.floor)*100}%"></u></i>
+      <div class="m" style="margin:0">${esc(h.rank)} · ${h.xp}/${h.next} EXP · ${n(h.delves,'delve','delves')}</div></div>`).join(''); }catch(e){} }
 async function rm(i){ const s=L[i], open=s.status!=='finished';
   if(!confirm(`Remove the delve for #${s.pr.number}?\n\n`+(open?`It is not finished: ${s.slain} slain and ${s.standing} standing will be lost.\n`:'')
     +'This deletes its board and its worktree. Reviews you saved are kept.')) return;

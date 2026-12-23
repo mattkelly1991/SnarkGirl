@@ -4,6 +4,7 @@
     python delve.py list
     python delve.py resume 4671                       # and print where we left off
     python delve.py resume 4671 --reopen              # keep playing a finished one
+    python delve.py heroes                            # what everyone has earned so far
     python delve.py finish 4671                       # save the review as markdown
     python delve.py finish 4671 --post COMMENT        # ...and post it to the PR
     python delve.py remove 4671
@@ -279,6 +280,7 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     n = sub.add_parser('new'); n.add_argument('pr'); n.add_argument('--clone', default='.')
     sub.add_parser('list')
+    sub.add_parser('heroes')
     r = sub.add_parser('resume'); r.add_argument('delve', nargs='?')
     r.add_argument('--reopen', action='store_true')
     f = sub.add_parser('finish'); f.add_argument('delve', nargs='?')
@@ -295,6 +297,17 @@ def main():
             print('\nboard: %s/d/%s/' % (BASE, sid))
         elif a.cmd == 'list':
             print_list()
+        elif a.cmd == 'heroes':
+            import heroes
+            import party
+            known = heroes.everyone()
+            for c in [party.HAND, *party.CLASSES]:
+                if c['id'] in known:
+                    h = known[c['id']]
+                    print('%-14s level %d %-9s %d EXP, %d to go. %d delve%s' % (
+                        c['n'], h['lv'], h['rank'], h['xp'], h['next'] - h['xp'], h['delves'], '' if h['delves'] == 1 else 's'))
+            if not known:
+                print('Nobody has finished a delve yet.')
         elif a.cmd == 'resume':
             import dm
             sid = find(a.delve)
@@ -322,6 +335,8 @@ def main():
             print('saved:  %s' % done['md'])
             if done.get('url'):
                 print('posted: %s' % done['url'])
+            for who, x in done.get('xp', {}).items():
+                print('%-10s +%d EXP%s' % (who, x['got'], ', now level %d' % x['lv'] if x['lv'] > x['was'] else ''))
         elif a.cmd == 'remove':
             sid = find(a.delve)
             remove(sid, a.force)

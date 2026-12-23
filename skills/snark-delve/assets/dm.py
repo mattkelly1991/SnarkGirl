@@ -103,7 +103,8 @@ def wake(sid, once):
 
 
 def health(p):
-    return '' if 'hp' not in p else '  DOWN' if B.down(p) else '  HP %s/%s' % (p['hp'], p['hpmax'])
+    return '' if 'hp' not in p else '  DOWN' if B.down(p) else '  HP %s/%s%s' % (
+        p['hp'], p['hpmax'], '  second roll left' if p.get('rerolls') else '')
 
 
 def who(st):
@@ -199,7 +200,7 @@ def do_say(st, a):
 
 
 def do_roll(st, a):
-    r = B.roll(st, a.who, a.stat, a.room)
+    r = B.roll(st, a.who, a.stat, a.room, a.again)
     return '%s: %s\n  seed %s' % (a.who, r['text'], r['seed'])
 
 
@@ -335,6 +336,7 @@ def parser():
 
     r = sub.add_parser('roll', help='a perception check')
     r.add_argument('who'); r.add_argument('stat'); r.add_argument('room')
+    r.add_argument('--again', action='store_true', help='their second roll, if they have earned one; it replaces the first')
 
     s = sub.add_parser('say'); s.add_argument('who'); s.add_argument('text')
     s.add_argument('--one', default=''); s.add_argument('--room', default='')

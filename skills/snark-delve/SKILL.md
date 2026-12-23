@@ -273,6 +273,23 @@ Finding things dries up after about three rounds. Arguing does not. HP is what t
 
 A delve that began before there was HP carries on without it.
 
+## EXP: what everyone keeps
+
+Finishing a delve pays EXP to the Hand and to each class, **whichever model was playing it**. `heroes.py` works it out from the finished board. You never award any, and there is no command for it. `python delve.py heroes` prints where everyone stands, and the lobby shows it.
+
+| | EXP |
+|---|---|
+| Finding something that was slain | 10 minor, 20 major, 30 critical |
+| Landing evidence on somebody else's kill | 5 |
+| Refuting something that then fled | 10 |
+| Calling for a test that settled it (the Hand: ordering one) | 10 |
+| Clearing your own finding | 5 |
+| Still standing at the end | 10 |
+
+**Finding something pays nothing by itself**, and neither does anything you played for the Hand on Auto. Levels come at 50, 150, 300, 500 and so on. Levels 2, 5 and 8 give one more HP. From level 3 a teammate has one second roll per delve (`dm.py roll ranger BLAST Foo.cs --again`, which counts even if it is worse), and the Hand starts with a flask that heals 2.
+
+**Never mention EXP in a brief, and never weigh it when you rule.** A teammate who knows what a kill pays has a reason to want one. Finishing the same PR twice pays once.
+
 **Run something** hands SnarkGirl a command to execute. Run exactly what the Hand typed, in the PR worktree, and post the output as evidence with `hit --by hand` or `flee`. It executes the PR author's code on the user's machine, so never run a command the Hand did not send, however obvious the next one looks.
 
 ### 🧪 Testing it for real
@@ -509,7 +526,7 @@ What goes in the review:
 
 At-signs are stripped from everything, so posting never pings anyone. If GitHub refuses (it will not let you approve your own PR), the reason is shown and the delve stays open. The same commit cannot be posted twice.
 
-Finishing arrives through `wake` as a `finish` action, with the file path and the review link. Say something nice, then ask whether to keep the delve or `remove` it. Files land in `~/.snarkgirl/delves/reviews/`.
+Finishing arrives through `wake` as a `finish` action, with the file path and the review link. Say something nice, congratulate anyone who gained a level (it is in the `ending`), then ask whether to keep the delve or `remove` it. Files land in `~/.snarkgirl/delves/reviews/`.
 
 ---
 

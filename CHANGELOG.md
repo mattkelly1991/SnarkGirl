@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [Unreleased]
+
+### Added
+
+- **EXP in The Delve, kept between delves.** You and each class level up,
+  whichever model is playing them. It pays for being right: confirmed kills,
+  refutations that hold, tests that settle something, and clearing your own
+  finding. Finding something pays nothing by itself, and neither does Auto.
+- Levels bring small perks: a little more HP, one second roll per delve, and a
+  flask for you. Finished delves you still have count already.
+- The lobby, the tavern and the character sheets show everyone's level, and
+  `delve.py heroes` prints them.
+
 ## [1.27.0] - 2026-12-22
 
 ### Added

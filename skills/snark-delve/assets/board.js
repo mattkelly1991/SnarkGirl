@@ -422,9 +422,21 @@ const ref = m => `[[m:${m.id}|${esc(m.name)}]]`;
 const dark = () => { const seen=new Set([...(S.visited||[]),...(S.monsters||[]).map(m=>m.file)]);
   return (S.rooms||[]).filter(r=>!seen.has(r.f)); };
 const caveClear = () => (S.monsters||[]).length>0 && !liveM().length && !dark().length;
+const LV = p => { const h=(S.heroes||{})[p.id]; return h ? `<div class="xpr"><b style="color:${p.col}">Level ${h.lv}</b> ${esc(h.rank)}
+   <span class="xpb"><i style="width:${(h.xp-h.floor)/(h.next-h.floor)*100}%;background:${p.col}"></i></span> ${h.xp}/${h.next} EXP</div>` : ''; };
+function spoils(){ const x=(S.ending||{}).xp||{}, who=(S.party||[]).filter(p=>x[p.id]); if(!who.length) return '';
+  return `<div class="xpg">${who.map(p=>{ const g=x[p.id];
+    return `<button onclick="tally('${p.id}')" style="--c:${p.col}">${p.ic} ${p.n} <b>+${g.got} EXP</b>${g.lv>g.was?` <span class="lvup">level ${g.lv}!</span>`:''}</button>`; }).join('')}</div>`; }
+function tally(id){ const p=P()[id], g=S.ending.xp[id];
+  document.getElementById('sheet').innerHTML=`
+   <div class="h"><div class="av" style="background:${p.col}1a;border-color:${p.col}55">${p.ic}</div>
+    <div><div class="nm" style="color:${p.col}">${p.n}</div><div class="tg3">+${g.got} EXP in this delve</div></div></div>
+   ${LV(p)}<div style="margin-top:12px">${g.why.map(([n,t])=>`<div class="bl" style="margin:5px 0"><b style="color:var(--gold)">+${n}</b> ${esc(t)}</div>`).join('')}</div>
+   <button class="cl" onclick="closeSheet()">close</button>`;
+  ov.classList.add('on'); }
 function epilogue(){ const e=S.ending||{};
   return `<div class="av">🏁</div><div class="nar"><em>This delve is finished.</em>
-    ${e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">Open the review on GitHub</a> · `:''}Saved to <code>${esc(e.md)}</code></div>
+    ${e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">Open the review on GitHub</a> · `:''}Saved to <code>${esc(e.md)}</code>${spoils()}</div>
     <button class="tg" onclick="reopen()">keep playing</button>`; }
 async function reopen(){ await send1('/reopen',{id:location.pathname.split('/')[2]}); }
 function narrate(){
@@ -657,10 +669,10 @@ function sheet(id){ const p=P()[id]; if(!p) return; const mx=20;
    <div class="h"><div class="av" style="background:${p.col}1a;border-color:${p.col}55">${p.ic}</div>
    <div><div class="nm" style="color:${p.col}">${p.n}</div><div class="tg3">${p.tag}</div></div>
    <span style="flex:1"></span><span class="apbar">${'◆'.repeat(p.ap)}${'◇'.repeat(Math.max(0,p.apmax-p.ap))} <b>${p.ap}</b>/${p.apmax} ${hearts(p)}</span></div>
-   <div class="sg">${(p.stats||[]).map(s=>`<div><span class="k">${s[0]}</span>
+   ${LV(p)}<div class="sg">${(p.stats||[]).map(s=>`<div><span class="k">${s[0]}</span>
     <span class="bar"><i style="width:${(+s[1]||0)/mx*100}%;background:${p.col}"></i></span>
     <span class="v" style="color:${p.col}">${s[1]}</span></div>`).join('')}</div>
-   <div class="bl">${esc(p.blurb)}</div>${p.id==='hand'?'':`<div class="rl">🧠 played by ${esc(p.model||'the same model as SnarkGirl')}</div>`}<div class="rl">🎲 ${esc(p.roll||'not yet rolled')}</div>
+   <div class="bl">${esc(p.blurb)}</div>${p.id==='hand'?'':`<div class="rl">🧠 played by ${esc(p.model||'the same model as SnarkGirl')}</div>`}<div class="rl">🎲 ${esc(p.roll||'not yet rolled')}${p.rerolls?' · one second roll left':''}</div>
    <button class="cl" onclick="closeSheet()">close</button>`;
   ov.classList.add('on'); }
 function closeSheet(){ ov.classList.remove('on'); }

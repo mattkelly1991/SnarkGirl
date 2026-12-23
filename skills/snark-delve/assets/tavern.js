@@ -25,7 +25,7 @@ function tavern(){
   if(!TV.level && Object.keys(pools()).length) TV.level = pools().solid ? 'solid' : Object.keys(pools())[0];
   document.title = `#${S.pr.number} · The tavern`;
   // redraw only what changed, so an update never steals focus from the page
-  const key = JSON.stringify([TV.step, TV.level, TV.picks, TV.look, TV.auto, S.quest, S.tavern, S.log.length]);
+  const key = JSON.stringify([TV.step, TV.level, TV.picks, TV.look, TV.auto, S.quest, S.tavern, S.heroes, S.log.length]);
   if(key === TV.drawn) return true;
   TV.drawn = key;
   const keep = document.getElementById('tq'), typed = keep ? keep.value : '', had = keep && document.activeElement === keep;
@@ -100,6 +100,7 @@ function lookAt(id){ TV.look = id; tavern(); }
 function setModel(id, i){ const p = picked(id); p.model = everyModel()[i][0]; p.own = true; tavern(); }
 function autoPick(){ TV.picks = tav().suggest.slice(0, S.place.party).map(s => ({id:s.id}));
   TV.auto = true; TV.look = TV.picks[0].id; deal(true); beep('turn'); tavern(); }
+const hero = id => (S.heroes||{})[id];
 const whySuggested = id => (tav().suggest.find(s => s.id === id) || {}).why || '';
 const best = c => [...c.stats].sort((a,b) => b[1]-a[1]);
 function partyPick(){
@@ -107,9 +108,9 @@ function partyPick(){
   const line = (tav().intros || {})[c.id] || c.intro;
   return `<div class="tparty"><div class="tgrid">${tav().classes.map(x => { const inn = picked(x.id), b = best(x)[0];
       return `<button class="trec ${TV.look===x.id?'look':''} ${inn?'in':''}" style="--c:${x.col}" onclick="lookAt('${x.id}')" ondblclick="toggle('${x.id}')">
-        <span class="tic">${x.ic}</span><b>${esc(x.n)}</b><span class="dim">${esc(x.tag)}</span>
+        <span class="tic">${x.ic}</span><b>${esc(x.n)}</b><span class="dim">${esc(x.tag)}${hero(x.id)?` · level ${hero(x.id).lv}`:''}</span>
         <span class="tb">${b[0]} ${b[1]} · ⚡${x.ap}${x.hp?` · ♥${x.hp}`:''}</span>${inn?'<span class="tin">in your party</span>':''}</button>`; }).join('')}</div>
-    <article class="tcard" style="--c:${c.col}"><div class="th3"><span class="tic">${c.ic}</span><div><h1>${esc(c.n)}</h1><span class="dim">${esc(c.tag)} · ⚡ ${c.ap} action points${c.hp?` · ♥ ${c.hp} HP`:''}</span></div></div>
+    <article class="tcard" style="--c:${c.col}"><div class="th3"><span class="tic">${c.ic}</span><div><h1>${esc(c.n)}</h1><span class="dim">${esc(c.tag)} · ⚡ ${c.ap} action points${c.hp?` · ♥ ${c.hp} HP`:''}</span>${hero(c.id)?`<br><span class="dim">Level ${hero(c.id).lv} ${esc(hero(c.id).rank)} · ${hero(c.id).xp}/${hero(c.id).next} EXP · ${hero(c.id).delves} delve${hero(c.id).delves===1?'':'s'}</span>`:''}</div></div>
       <blockquote>“${esc(line)}”</blockquote>
       <p>${esc(c.blurb)}</p>
       <div class="tstats">${c.stats.map(s => `<div class="${s===top[0]?'top':''}"><span>${s[0]}</span><i><u style="width:${s[1]*5}%"></u></i><b>${s[1]}</b><em>${esc(tav().means[s[0]])}</em></div>`).join('')}</div>

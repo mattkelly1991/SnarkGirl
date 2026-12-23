@@ -13,6 +13,7 @@ import cave
 import crew
 import delve
 import ending
+import heroes
 import jobs
 import lab
 import keeper
@@ -924,6 +925,92 @@ class Amend(unittest.TestCase):
         self.assertTrue(B.cornered(st['monsters'][0]))
 
 
+class Heroes(Home):
+    def board(self):
+        st = table(sev='med')                                     # the oracle's, slain
+        B.add_monster(st, monster(name='Mirage', by='ranger'))    # refuted, and it fled
+        B.add_monster(st, monster(name='Own Goal', by='delver'))  # its finder cleared it
+        B.add_monster(st, monster(name='Loud', by='ranger', sev='high'))   # just standing there
+        do(st, 'test', monster=1)
+        B.huddle(st)
+        B.take(st, 2, 'oracle', 'refute', 'guarded')
+        B.take(st, 4, 'oracle', 'refute', 'wrong, as it turns out')
+        B.damage(st, 1, 1, 'delver', 'boom')
+        B.damage(st, 1, 1, 'ranger', 'weak')
+        B.retract(st, 1, 2, 'it does not hold')
+        B.tested(st, 1, 'real', 'boom', out='x')
+        B.flee(st, 2, 'sg', 'guarded')
+        B.flee(st, 3, 'delver', 'my mistake')
+        st['monsters'][0]['st'] = 'slain'
+        return st
+
+    def test_it_pays_for_being_right(self):
+        got = {w: sum(n for n, _ in rows) for w, rows in heroes.earned(self.board()).items()}
+        self.assertEqual(got, {'oracle': 20 + 10 + 10, 'delver': 5 + 5 + 10, 'ranger': 10, 'hand': 10 + 10})
+
+    def test_auto_earns_the_hand_nothing(self):
+        st = table()
+        do(st, 'auto', on=True)
+        B.play(st, 'engage', monster=1, claim='hm?')
+        B.damage(st, 1, 2, 'hand', defence='fair')
+        st['turn'], st['monsters'][0]['tests'] = 'hand', [{'verdict': 'real'}]
+        st['actions'].append({'id': 9, 'kind': 'test', 'monster': 1, 'auto': True})
+        st['monsters'][0]['st'] = 'slain'
+        self.assertEqual(heroes.earned(st)['hand'], [[10, 'saw it through']])
+        del st['bouts']['1'][0]['auto']                           # boards from before it was marked
+        self.assertEqual(len(heroes.earned(st)['hand']), 1)
+        B.play(st, 'raise', claim='odd', file=F, line=11)
+        B.add_monster(st, monster(by='hand', name='Raised'))
+        st['monsters'][1]['st'] = 'slain'
+        self.assertEqual(len(heroes.earned(st)['hand']), 1)
+        do(st, 'auto', on=False)
+        st['turn'] = 'hand'
+        do(st, 'raise', claim='mine', file=F, line=11)
+        self.assertIn([30, 'found Raised'], heroes.earned(st)['hand'])
+
+    def test_it_is_banked_once_and_outlives_the_delve(self):
+        sid = self.put(st=self.board())
+        first = ending.finish(sid)
+        self.assertEqual((first['xp']['oracle']['got'], heroes.everyone()['oracle']['xp']), (40, 40))
+        delve.reopen(sid)
+        ending.finish(sid)
+        self.assertEqual(heroes.everyone()['oracle']['xp'], 40)
+        shutil.rmtree(delve.folder(sid))
+        self.put('me-app-2', self.board())
+        x = ending.finish('me-app-2')['xp']['oracle']
+        self.assertEqual((x['was'], x['lv']), (1, 2))
+        self.assertEqual((heroes.everyone()['oracle']['xp'], heroes.everyone()['oracle']['delves']), (80, 2))
+
+    def test_delves_finished_before_there_was_exp_count(self):
+        st = self.board()
+        st['status'] = 'finished'
+        self.put(st=st)
+        self.put('me-app-2')
+        self.assertEqual(heroes.everyone()['oracle'], dict(heroes.sheet(40), delves=1))
+
+    def test_a_broken_ledger_stops_nothing(self):
+        sid = self.put(st=self.board())
+        with open(heroes.path(), 'w') as fh:
+            fh.write('{oops')
+        self.assertEqual(heroes.everyone(), {})
+        self.assertNotIn('xp', ending.finish(sid))
+        self.assertEqual(B.load(delve.board_path(sid))['status'], 'finished')
+        with open(heroes.path()) as fh:
+            self.assertEqual(fh.read(), '{oops', 'left for somebody to rescue')
+
+    def test_levels_and_what_they_bring(self):
+        self.assertEqual([heroes.level(x) for x in (0, 49, 50, 149, 150, 300, 500)], [1, 1, 2, 2, 3, 4, 5])
+        st = table()
+        heroes.outfit(st, {'oracle': heroes.sheet(500), 'hand': heroes.sheet(150)})
+        o, r, h = (B.member(st, w) for w in ('oracle', 'ranger', 'hand'))
+        self.assertEqual(((o['hp'], o['rank']), r['hp'], h['hp'], st['items']['flask']['hp']), ((7, 'Veteran'), 7, 9, 2))
+        one, two = B.roll(st, 'oracle', 'HIST', F), B.roll(st, 'oracle', 'HIST', F, again=True)
+        self.assertNotEqual(one['seed'], two['seed'])
+        for who in ('oracle', 'ranger'):
+            with self.assertRaises(B.Refused):
+                B.roll(st, who, 'CODE', F, again=True)
+
+
 class Ending(Home):
     def test_chat_cannot_post_a_disputed_claim(self):
         sid = self.put()
@@ -1374,6 +1461,15 @@ class Live(Home):
         out = self.dm('wake', '--once').stdout
         self.assertIn('nice', out)
         self.assertNotIn('endturn', out)
+
+    def test_the_page_cannot_claim_exp(self):
+        self.start()
+        self.assertEqual(self.get('/heroes'), [])
+        with B.transaction(self.path) as st:
+            st.update(stage='tavern', party=[dict(P.HAND)], place=P.place(st['rooms']), tavern={'pools': {'solid': [{'model': 'm', 'label': 'M'}]}})
+        b = self.post({'kind': 'depart', 'party': [{'id': 'bard', 'model': 'm'}], 'heroes': {'bard': heroes.sheet(9999)}})['board']
+        self.assertEqual((b['party'][0]['lv'], b['party'][0]['hp']), (1, 6))
+        self.assertNotIn('heroes', b['actions'][-1])
 
     def test_other_websites_cannot_act(self):
         self.start()

@@ -28,6 +28,8 @@ import board as B
 import crew
 import delve
 import ending
+import heroes
+import party
 import keeper
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -108,6 +110,7 @@ class H(http.server.BaseHTTPRequestHandler):
         quiet = time.time() - HEARD.get(sid, 0)
         out = dict(st, listening=quiet < 5, quiet=quiet, typing=crew.typing(sid))
         if 'status' in st:
+            out['heroes'] = heroes.everyone()
             out['call'] = keeper.status(st, sid, quiet)
         return out
 
@@ -123,6 +126,10 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self._file('lobby.html')
             if path == '/sessions':
                 return self._json(delve.summaries())
+            if path == '/heroes':
+                known = heroes.everyone()
+                return self._json([dict({k: c[k] for k in ('id', 'n', 'ic', 'col')}, **known[c['id']])
+                                   for c in [party.HAND, *party.CLASSES] if c['id'] in known])
             if path == '/health':
                 return self._json({'app': 'delve', 'stamp': STAMP, 'home': delve.home()})
             return self._json({'error': 'no such page'}, 404)
@@ -204,6 +211,9 @@ class H(http.server.BaseHTTPRequestHandler):
             file = delve.board_path(sid)
             if path == 'act':
                 msg.pop('auto', None)              # only dm.py plays on auto
+                msg.pop('heroes', None)            # nor does the page say what anyone has earned
+                if msg.get('kind') == 'depart':
+                    msg['heroes'] = heroes.everyone()
                 with B.transaction(file) as st:
                     B.apply(st, msg)
                 if msg['kind'] in B.TALK:
