@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.30.2] - 2026-12-23
+
+### Fixed
+
+- **The Delve sticks with your own SnarkGirl.** It keeps trying the chat she is in,
+  and a stand-in no longer comes back by herself while that chat can be reached.
+  Once the real one makes a move or takes over, stand-ins are off until you click.
+- The board knows which chat she is in as soon as a delve is started or resumed.
+
 ## [1.30.1] - 2026-12-23
 
 ### Fixed

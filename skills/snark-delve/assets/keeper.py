@@ -10,8 +10,8 @@ and when that is a Copilot chat on copilot-agent-bridge, the bridge can prompt i
 again, even after it closed her for being idle. That is always tried first.
 
 The first call for a stand-in is always the player's click. After that
-`st['keeper']` is on and the table calls again by itself whenever something is
-waiting and nobody is there. One at a time, and never while the terminal
+`st['keeper']` is on and the table calls again by itself, but only while the real
+one cannot be reached. Her first move, or `take-over`, switches it off again. One at a time, and never while the terminal
 SnarkGirl is on the line.
 
 She runs unattended next to code written by whoever opened the PR, so she gets
@@ -31,7 +31,8 @@ LIMIT = 45 * 60                  # a call that runs this long is stopped
 ME = bool(os.environ.get('DELVE_KEEPER'))      # is this process working for her
 LOCK = threading.Lock()
 WAKE_AFTER = 15                  # the bridge knows when she is still working, so there is no need to guess for long
-WOKEN = {}                       # session id -> (when we last tried to wake her, what went wrong)
+WOKEN = {}                       # session id -> (when we last tried to wake her, what went wrong, how often she was woken)
+AGAIN, UNREACHED, TIMES = 10 * 60, 60, 3      # she was woken and did nothing; she could not be woken; wakes in one silence
 
 PROMPT = """You are SnarkGirl, Dungeon Master of a Delve in progress. Nobody was at the table, so the player called \
 you back from the board. They can only see the board: everything you say goes through it, never in your final message.
@@ -170,9 +171,11 @@ def knock(sid, st):
 
 def wake_her(sid):
     """Returns what knock() did, and shows it on the board."""
-    said = knock(sid, B.load(delve.board_path(sid)))
+    st = B.load(delve.board_path(sid))
+    said = knock(sid, st)
     if said != 'busy':
-        WOKEN[sid] = (time.time(), said)
+        before = WOKEN[sid][2] if tried(sid, st, 0) else 0
+        WOKEN[sid] = (time.time(), said, before + (said is None))
     if said is None:
         with B.transaction(delve.board_path(sid)) as st:
             B.progress(st, 'Waking her up in your %s' % window(sid), 'sg')
@@ -286,11 +289,17 @@ def tick(heard):
         st = B.load(delve.board_path(sid))
         if time.time() - heard.get(sid, 0) < 5 or not needed(st, sid):
             continue
-        # her own window costs nothing new and needs no click, but once per silence is enough
-        if home(sid).get('bridge') and not tried(sid, st, heard.get(sid, 0)):
-            if time.time() - st.get('at', 0) > WAKE_AFTER:
-                wake_her(sid)
-            continue
+        # her own window first, always: it needs no click, and she knows what was said there
+        if home(sid).get('bridge'):
+            if not tried(sid, st, heard.get(sid, 0)):
+                if time.time() - st.get('at', 0) > WAKE_AFTER:
+                    wake_her(sid)
+                continue
+            at, wrong, times = WOKEN[sid]
+            if times < TIMES and time.time() - at > (UNREACHED if wrong else AGAIN):
+                wrong = wake_her(sid)
+            if not wrong or wrong == 'busy':
+                continue                   # her window is there, so nobody takes her place
         if not st.get('keeper'):
             continue
         # her last call ended without finishing: leave it to the player, not a loop

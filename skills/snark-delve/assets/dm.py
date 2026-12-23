@@ -338,6 +338,7 @@ def move(sid, a):
         if a.cmd != 'progress' or a.who == 'sg':
             keeper.remember(sid)
             st['hands']['keeper' if keeper.ME else 'terminal'] = time.time()
+            st['keeper'] = st['keeper'] and keeper.ME      # the real one is back, so no more stand-ins
         return MOVES[a.cmd](st, a)
 
 
@@ -481,6 +482,10 @@ def main():
         if a.cmd == 'take-over':
             if keeper.ME:
                 raise B.Refused('You already have it.')
+            keeper.remember(sid)
+            with B.transaction(delve.board_path(sid)) as st:
+                st['keeper'] = False
+                st['hands']['terminal'] = time.time()
             if not keeper.running(sid):
                 return print('nobody else has the table.')
             keeper.dismiss(sid)

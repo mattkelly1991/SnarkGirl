@@ -309,6 +309,8 @@ def main():
     try:
         if a.cmd == 'new':
             sid, brief = new(a.pr, a.clone)
+            import keeper
+            keeper.remember(sid)
             serve()
             print(brief)
             print('\nboard: %s/d/%s/' % (BASE, sid))
@@ -341,6 +343,8 @@ def main():
         elif a.cmd == 'next':
             import campaign
             sid, brief = campaign.go_on(campaign.find(a.campaign), a.skip)
+            import keeper
+            keeper.remember(sid)
             serve()
             print(brief or 'It is open already. `delve.py resume %s`' % sid)
             print('\nboard: %s/d/%s/' % (BASE, sid))
@@ -387,6 +391,8 @@ def main():
                     chests.bring_commits(st)
                 if fresh:
                     print('NOTE: %d unresolved review comment%s on the PR, now on the board as chests.' % (fresh, '' if fresh == 1 else 's'))
+            import keeper
+            keeper.remember(sid)
             serve()
             dm.show(st, sid)
             print('\nboard: %s/d/%s/' % (BASE, sid))

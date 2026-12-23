@@ -2060,6 +2060,47 @@ class Keeper(Home):
         keeper.bring_back(self.sid)
         self.assertEqual((len(got), jobs.last(self.sid, 'keeper')), (3, None))
 
+    def test_nobody_takes_her_place_while_her_window_is_there(self):
+        def later(seconds):
+            keeper.WOKEN[self.sid] = (keeper.WOKEN[self.sid][0] - seconds, *keeper.WOKEN[self.sid][1:])
+        got = self.bridge({'prompted': True})
+        with mock.patch.object(keeper, 'call') as call:
+            self.age(turn='party', keeper=True)                    # a stand-in was used before
+            for n in (1, 2, 3, 3):
+                keeper.tick({})
+                keeper.tick({})
+                self.assertEqual(len(got), n, 'three times at most')
+                self.age(keeper=True)
+                later(keeper.AGAIN + 1)
+            call.assert_not_called()
+            got = self.bridge({'prompted': False, 'reason': 'closed'})
+            keeper.tick({})
+            self.age(keeper=True)
+            keeper.tick({})
+            self.assertEqual((len(got), call.called), (1, True), 'closed, and the player has asked for one before')
+            call.reset_mock()
+            later(keeper.UNREACHED + 1)
+            keeper.tick({})
+            self.assertEqual(len(got), 2, 'she may have opened it again')
+            call.reset_mock()
+            self.age(keeper=False)
+            keeper.tick({})
+            call.assert_not_called()                               # and never without that click
+
+    def test_the_real_one_coming_back_ends_the_stand_ins(self):
+        run = lambda *a, **env: subprocess.run([sys.executable, os.path.join(HERE, 'dm.py'), *a], capture_output=True, text=True,
+                                               encoding='utf-8', env=dict(os.environ, PYTHONIOENCODING='utf-8', **env))
+        on = lambda: B.load(self.path)['keeper']
+        self.age(keeper=True)
+        run('say', 'sg', 'x', DELVE_KEEPER='1')
+        run('progress', 'reading', '--who', 'oracle')
+        self.assertTrue(on(), 'neither a stand-in nor a teammate is her')
+        run('say', 'sg', 'back')
+        self.assertFalse(on())
+        self.age(keeper=True)
+        run('take-over')
+        self.assertFalse(on())
+
     def test_when_she_cannot_be_woken_it_says_what_to_do(self):
         def refused():
             with self.assertRaises(B.Refused) as e:
