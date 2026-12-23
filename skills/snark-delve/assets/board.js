@@ -31,8 +31,8 @@ const cornered = m => m && m.hp <= 0 && alive(m);
 const myFight = () => (S.monsters||[]).find(m => (S.eng||{})[String(m.id)] === 'hand' && alive(m));
 const auto = () => !!(S && S.auto && S.status === 'open');
 const myTurn = () => S && S.turn === 'hand' && S.status === 'open' && !S.auto;
-const isDown = p => !!p && p.hp !== undefined && p.hp <= 0;
-const crewOf = () => (S.party||[]).filter(p => p.id !== 'hand');
+const isDown = p => !!p && (!!p.home || p.hp !== undefined && p.hp <= 0);
+const crewOf = () => (S.party||[]).filter(p => p.id !== 'hand' && !p.home);
 const lastStand = () => isDown(me()) || (crewOf().length > 0 && crewOf().every(isDown));
 const BITE = {low:1, med:2, high:3};
 const hearts = p => p.hp===undefined ? '' : `<span class="hearts ${p.hp<=p.hpmax/3?'low':''}" title="${p.hp} of ${p.hpmax} HP">♥ <b>${p.hp}</b>/${p.hpmax}</span>`;
@@ -131,7 +131,7 @@ function toggleSfx(){ SFX=!SFX; localStorage.setItem('delve_sfx', SFX?'1':'0');
 const ALIAS = {sg:'sg',snarkgirl:'sg',dm:'sg',all:'all',everyone:'all'};
 const whoIs = w => ALIAS[w] || ((S.party||[]).some(p=>p.id===w&&w!=='hand') ? w : null);
 const nameOf = k => k==='sg' ? {ic:'🕯️',n:'SnarkGirl',col:'#ff6b9d'}
-                  : k==='all' ? {ic:'👥',n:'everyone',col:'#9b90b4'} : (P()[k]||{ic:'?',n:k,col:'#888'});
+                  : k==='all' ? {ic:'👥',n:'everyone',col:'#9b90b4'} : k==='any' ? {ic:'👥',n:'A teammate',col:'#9b90b4'} : (P()[k]||{ic:'?',n:k,col:'#888'});
 const shortOf = f => f.split('/').pop();
 const fileByShort = s => { const r=(S.rooms||[]).find(x=>x.short.toLowerCase()===s.toLowerCase()); return r?r.f:null; };
 function idxOfLine(file,n){ const F=(S.files||{})[file]; if(!F) return null;
@@ -158,10 +158,12 @@ function refGo(k,id){ tipOff();
     setTimeout(()=>{const c=document.querySelector('#board .fc.sel'); if(c)c.scrollIntoView({block:'center'});},60); }
   else if(k==='p') sheet(id); else go(id); }
 const hpbar = (m,w) => `<span class="hpb" style="width:${w||70}px"><i style="width:${m.max?Math.round(m.hp/m.max*100):0}%;background:${alive(m)?SEV[m.sev]:'#666'}"></i></span>`;
-const stLabel = m => m.st==='slain'?'SLAIN' : m.st==='fled'?'FLED' : cornered(m)?'CORNERED' : (SEVL[m.sev]||'');
+const spectre = m => m.st==='fled' && (m.caught||{}).paid!==undefined;
+const caughtBy = m => !m.caught ? '' : spectre(m) ? `👻 was never real` : `🗡️ attacked ${nameOf(m.caught.who).n}`;
+const stLabel = m => m.st==='slain'?'SLAIN' : m.st==='fled'?(spectre(m)?'SPECTRE':'FLED') : cornered(m)?'CORNERED' : (SEVL[m.sev]||'');
 
 function tipOn(e){ const el=e.currentTarget, k=el.dataset.k, id=el.dataset.id; let h='';
-  if(k==='m'){ const m=mon(id); if(!m) return; const p=P()[m.by]||{ic:'?',n:m.by,col:'#888'};
+  if(k==='m'){ const m=mon(id); if(!m) return; const p=P()[m.by]||nameOf(m.by);
     const col=alive(m)?SEV[m.sev]:'#8a8a8a';
     h=`<div class="th2"><span class="sv2" style="background:${col}22;color:${col}">${stLabel(m)}</span>
        <span class="ti">${esc(m.name)}</span></div>
@@ -222,6 +224,50 @@ const ring = ic => `<span class="ring"><svg viewBox="0 0 42 42" aria-hidden="tru
 const secs = at => { const s=Math.max(0,Math.floor(Date.now()/1000-at)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); };
 const clock = at => `<time class="clk" data-at="${+at}">${secs(at)}</time>`;
 const sgDoing = () => { const x=(S.progress||[]).filter(p=>p.who==='sg').pop(); return x&&x.st==='run'?x.t:''; };
+/* ---- chests: old review comments nobody resolved */
+const CH = {treasure:['🎁','already fixed','#e8b44a'],spectre:['👻','never true','#b9a6ff'],mimic:['🧰','still applies','#ff8f8f'],
+            empty:['🕸️','not a problem now','#9b90b4'],scroll:['📜','yours to decide','#5ad8e0']};
+const chmd = t => ticks(esc(t)).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+const chests = () => (S.chests||[]).filter(c=>c.state!=='gone' && c.is!=='mimic');          // a mimic is on the board as a monster
+const canResolve = c => c.state==='open' && !c.resolved && (['treasure','spectre','empty'].includes(c.is) || c.is==='scroll'&&c.choice==='drop');
+function chestCard(c){ const k=c.state==='open'?CH[c.is]:null, first=c.said[0], name=w=>esc(nameOf(w).n);
+  const state = k ? (c.is==='scroll'&&c.choice ? (c.choice==='keep'?'you still want it':'you let it go') : k[1])
+    : c.state==='claimed' ? `${name(c.opener)} says ${CH[c.is][1]}, and needs a second opinion` : c.sent ? `${name(c.sent)} will open it` : 'sealed';
+  return `<div class="r1"><div class="av" style="background:#2c2412">${k?k[0]:'🧰'}</div>
+     <div class="ttl"><span class="mn" style="color:${k?k[2]:'#e8b44a'}">${esc(c.who)}</span> left this ${esc(c.when)} <span class="chst">${state}${c.resolved?' · ✅ resolved on GitHub':''}</span>
+      <div class="chq">${chmd(first.text.length>420?first.text.slice(0,420)+'…':first.text)}</div>
+      ${c.said.slice(1).map(x=>`<div class="chq"><b>${esc(x.who)}</b> ${chmd(x.text.slice(0,300))}</div>`).join('')}
+      ${c.proof?`<div class="why">${k?k[0]:'🗝️'} ${esc(c.proof)}${c.seconded?` <i>${name(c.second)}: ${esc(c.seconded)}</i>`:''}</div>`:''}
+      ${(c.tried||[]).map(t=>`<div class="why" style="opacity:.75">🔒 ${name(t.no||t.who)}: ${esc(t.why)}</div>`).join('')}
+      <div class="btns">${c.state==='sealed'&&!c.sent?actBtn('🗝️ send someone',1,`sendTo(${c.id})`,'go'):''}
+       ${c.state==='open'&&c.is==='scroll'&&!c.choice?actBtn('📜 still want it',0,`act('scroll',{chest:${c.id},pick:'keep'})`)+actBtn('let it go',0,`act('scroll',{chest:${c.id},pick:'drop'})`):''}
+       <a href="${esc(c.url)}" target="_blank" rel="noopener">on GitHub</a></div></div></div>`; }
+function sendTo(id){ const c=S.chests.find(x=>x.id===id);
+  document.getElementById('sheet').innerHTML=`
+   <div class="h"><div class="av" style="background:#2c2412;border-color:#5c4820">🗝️</div>
+    <div><div class="nm" style="color:var(--gold)">Who opens it?</div>
+    <div class="tg3">${esc(c.who)} on ${esc(c.file.split('/').pop())} · 1 AP · they check it on their turn</div></div></div>
+   <div class="hintline" style="margin-top:10px">Already fixed, it is treasure. Never true, a spectre. If it still applies it is a mimic, and it bites.</div>
+   <div style="margin-top:10px">${crewOf().filter(p=>!isDown(p)).map(p=>
+     `<button class="pick" onclick="closeSheet();act('unlock',{chest:${id},to:'${p.id}'})"><span class="pi">${p.ic}</span>
+      <span class="pb"><b style="color:${p.col}">${p.n}</b><i>${esc(p.blurb)}</i></span><span class="pap">⚡${p.ap} ${hearts(p)}</span></button>`).join('')}</div>
+   <button class="cl" onclick="closeSheet()">never mind</button>`;
+  ov.classList.add('on'); }
+function openResolve(){ const L=(S.chests||[]).filter(canResolve), picks=openResolve.p=new Set();
+  document.getElementById('sheet').innerHTML=`
+   <div class="h"><div class="av" style="background:#1d3326;border-color:#2d4a3a">✅</div>
+    <div><div class="nm" style="color:var(--gr)">Old comments that are settled</div><div class="tg3">tick the ones to resolve on GitHub, as you</div></div></div>
+   <div style="margin-top:12px;max-height:50vh;overflow-y:auto">${L.map(c=>`<label class="fr"><input type="checkbox" onchange="this.checked?openResolve.p.add(${c.id}):openResolve.p.delete(${c.id});rgo.disabled=!openResolve.p.size;rgo.textContent='Resolve '+(openResolve.p.size||'')+' on GitHub'">
+     <span>${CH[c.is][0]} <b>${esc(c.who)}</b> on ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}, ${c.is==='scroll'?'you let it go':CH[c.is][1]}. <a href="${esc(c.url)}" target="_blank" rel="noopener">open it</a>
+      <span class="chq">${esc(c.said[0].text.slice(0,200))}</span>${c.proof?`<span class="chq">${esc(c.proof)}</span>`:''}</span></label>`).join('')||'<div class="bl">Nothing left to resolve.</div>'}</div>
+   <div class="netbar" id="rerr"></div>
+   <div style="display:flex;gap:7px;margin-top:12px"><button class="cl" id="rgo" style="margin:0" disabled onclick="resolveThem()">Resolve on GitHub</button>
+    <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">not now</button></div>`;
+  ov.classList.add('on'); }
+async function resolveThem(){ rgo.disabled=true; rgo.textContent='Resolving…';
+  const x=await send1('resolve',{chests:[...openResolve.p]}); if(x.board) take(x.board);
+  const bad=x.refused?[x.refused]:x.wrong||[]; if(!bad.length){ closeSheet(); T('✅ Resolved.'); return; }
+  openResolve(); rerr.className='netbar bad'; rerr.textContent='🚫 '+bad.join(' '); }
 function anno(){
   code.querySelectorAll('.fnote,.judging').forEach(n=>n.remove());
   (S.open||[]).filter(o=>o.kind==='raise'&&o.file===cur).forEach(o=>{
@@ -231,6 +277,10 @@ function anno(){
       <div class="jq">“${esc(o.text)}”</div></div>`;
     host.appendChild(d); });
   code.querySelectorAll('.ln .g').forEach(g=>{ g.textContent=''; g.style.background=''; });
+  chests().filter(c=>c.file===cur).forEach(c=>{
+    const host=document.getElementById(c.line!=null?'T'+c.line:'Ttop'); if(!host) return;
+    const d=document.createElement('div'); d.className='fnote chest open '+(c.state==='open'&&c.is!=='scroll'?'fled':''); d.innerHTML=chestCard(c); host.appendChild(d);
+    const ln=document.getElementById('L'+c.line); if(ln){ const g=ln.querySelector('.g'); g.textContent=c.state==='open'?CH[c.is][0]:'🧰'; g.style.background='#e8b44a22'; } });
   (S.monsters||[]).filter(m=>m.file===cur).forEach(m=>{
     // no line in the diff: it goes on top of the room rather than nowhere
     const host=document.getElementById(m.line!=null?'T'+m.line:'Ttop'); if(!host) return;
@@ -248,10 +298,12 @@ function anno(){
       <div class="meta">${hpbar(m)}<span>${m.hp}/${m.max} HP</span>
        <span style="color:${p.col}">· drawn by ${p.n}</span>
        ${m.line==null?'<span>· no line in this diff</span>':''}
+       ${m.chest!=null?`<span style="color:#e8b44a">· 🧰 ${esc(((S.chests||[]).find(c=>c.id===m.chest)||{}).who||'somebody')} said so first</span>`:''}
        ${(S.eng||{})[String(m.id)]&&alive(m)?`<span style="color:#ff6b6b">· ⚔️ engaged by ${nameOf(S.eng[String(m.id)]).n}</span>`:''}
        ${m.hand?'<span style="color:#ff9f45">· ✋ only a live run damages it</span>':''}
        ${m.st==='slain'?`<span style="color:#7ddb8f">· 💀 ${Object.keys(sg).length} signed</span>`:''}
-       ${m.st==='fled'?'<span style="color:#9b90b4">· 🌫️ no kill, no reward</span>':''}
+       ${m.caught?`<span style="color:${spectre(m)?'#b9a6ff':'#ff7d92'}">· ${caughtBy(m)}</span>`:''}
+       ${m.st==='fled'&&!spectre(m)?'<span style="color:#9b90b4">· 🌫️ no kill, no reward</span>':''}
        <span style="opacity:.6">· click to expand</span></div>
       <div class="body"><div class="why">${esc(m.why)}</div><div class="ev">${esc(m.ev)}</div>
       ${m.cleared?`<div class="why">🌫️ ${esc(m.cleared)}</div>`:''}
@@ -324,6 +376,7 @@ const takes = m => (m.takes||[]).length ? `<div class="takes">`+m.takes.map(t=>{
 const takeChips = m => (m.takes||[]).map(t=>`<span class="chip" title="${esc(nameOf(t.who).n+': '+t.text)}"
   style="background:${STANCE[t.stance][2]}22;color:${STANCE[t.stance][2]}">${nameOf(t.who).ic}${STANCE[t.stance][0]}</span>`).join('');
 
+const fileIn = f => !!(S.files||{})[f];
 /* ===================== monsters pane ===================== */
 function board(){
   const up=liveM(); bc.textContent=up.length+' up';
@@ -331,7 +384,7 @@ function board(){
   const order=[...(S.monsters||[])].filter(m=>(verdictOf(m)||{}).v!=='banished')
     .sort((a,b)=>(alive(b)-alive(a))||((S.eng||{})[b.id]==='hand')-((S.eng||{})[a.id]==='hand')||(a.hp-b.hp));
   document.getElementById('board').innerHTML = knownBefore()+order.map(m=>{
-    const p=P()[m.by]||{ic:'?',n:m.by,col:'#888'}, col=alive(m)?SEV[m.sev]:'#8a8a8a', vd=verdictOf(m);
+    const p=P()[m.by]||nameOf(m.by), col=alive(m)?SEV[m.sev]:'#8a8a8a', vd=verdictOf(m);
     const sg=Object.keys(signersOf(m.id)).length;
     return `<div class="fc ${m.st} ${sel===m.id?'sel':''}" style="border-left-color:${col}" onclick="refGo('m',${m.id})">
       <div class="r1"><span class="sev" style="background:${col}"></span>
@@ -342,9 +395,13 @@ function board(){
       ${(S.eng||{})[String(m.id)]?'<span class="chip" style="background:#3a1a1a;color:#ff8f8f">⚔️ engaged</span>':''}
       ${m.hand?'<span class="chip" style="background:#3a2d15;color:#e8b44a">✋only you</span>':''}
       ${m.st==='slain'?`<span class="chip" style="background:#1d3326;color:#7ddb8f">💀 ${sg} signed</span>`:''}
-      ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled</span>':''}
+      ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled</span>':''}${m.caught?`<span class="chip" style="background:#2b1a24;color:${spectre(m)?'#b9a6ff':'#ff7d92'}">${caughtBy(m)}</span>`:''}
       ${testOn(m)?`<span class="chip" style="background:#12302a;color:#7ddb8f">🧪 ${testOn(m).parked?'test parked':'testing '+clock(testOn(m).at)}</span>`:(m.tests||[]).length?`<span class="chip" style="background:#12302a;color:${TV2[m.tests.at(-1).verdict][1]}">🧪 ${TV2[m.tests.at(-1).verdict][0].toLowerCase()}</span>`:''}${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
       ${sel===m.id||cornered(m)||lastStand()&&alive(m)||(S.eng||{})[String(m.id)]==='hand'&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
+    + (chests().length?`<div class="exhl" style="margin:16px 0 6px">🧰 Old review comments (${chests().length})</div>`
+        +(chests().some(canResolve)?`<button class="replay" onclick="openResolve()">✅ ${chests().filter(canResolve).length} settled. Resolve on GitHub…</button>`:'')
+        +chests().map(c=>`<div class="fc chest" style="border-left-color:${c.state==='open'?CH[c.is][2]:'#e8b44a'}" onclick="if(!event.target.closest('button,a')&&fileIn(${jsq(c.file)}))go(${jsq(c.file)})">${chestCard(c)}
+          <div class="mfile">▣ ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}</div></div>`).join(''):'')
     + (ban.length?`<div class="banbox" onclick="this.classList.toggle('open')">
         🔥 <b>${ban.length} banished</b> — not worth fixing<span style="float:right;opacity:.6">show</span>
         <div class="banlist">${ban.map(m=>`<div>${esc(m.name)} — <i>${esc((verdictOf(m)||{}).note||'no reason given')}</i></div>`).join('')}</div></div>`:''); }
@@ -354,10 +411,10 @@ function useOn(k){ const it=S.items[k];
    <div class="h"><div class="av" style="background:#1d1811;border-color:#4a3a1e">${it.ic||'🎁'}</div>
     <div><div class="nm" style="color:var(--gold)">${esc(it.n)}</div><div class="tg3">${esc(it.use||'')}</div></div></div>
    <div class="exhl" style="margin-top:14px">${it.armor?'Who wears it?':'Who gets it?'}</div>
-   <div>${[me(),...crewOf()].filter(p=>it.armor?it.worn!==p.id:it.ap||p.hp<p.hpmax).map(p=>
+   <div>${[me(),...crewOf()].filter(p=>it.armor?it.worn!==p.id:it.ap&&p.ap<p.apmax||p.hp<p.hpmax).map(p=>
      `<button class="pick" onclick="closeSheet();act('item',{item:${jsq(k)},to:'${p.id}'})"><span class="pi">${p.ic}</span>
-      <span class="pb"><b style="color:${p.col}">${p.n}</b><i>${isDown(p)?'Down. This gets them back in the fight.':esc(p.tag)}</i></span><span class="pap">${hearts(p)}</span></button>`).join('')
-     ||'<div class="bl">Everyone is at full health. Keep it.</div>'}</div>
+      <span class="pb"><b style="color:${p.col}">${p.n}</b><i>${isDown(p)?'Down. This gets them back in the fight.':esc(p.tag)}</i></span><span class="pap">${it.ap?`⚡${p.ap}/${p.apmax} `:''}${hearts(p)}</span></button>`).join('')
+     ||'<div class="bl">Nobody needs it right now. Keep it.</div>'}</div>
    <button class="cl" onclick="closeSheet()">never mind</button>`;
   ov.classList.add('on'); }
 function renderBag(){
@@ -367,7 +424,7 @@ function renderBag(){
       <div class="iname">${esc(it.n)}${it.qty>1?' ×'+it.qty:''}${it.equipped?'<span class="eqt">EQUIPPED</span>':''}</div>
       <div class="iuse">${esc(it.use||'')}</div><div class="ifrom">dropped by ${esc(it.from||'?')}</div></div>
       ${it.kind==='accessory'?it.armor?actBtn(`🛡️ ${it.worn==='hand'?'on you':'on '+nameOf(it.worn).n}`,0,`useOn(${jsq(k)})`,'use'):'<span class="iq">always on</span>'
-        :actBtn('Use',0,it.hp&&me().hp!==undefined?`useOn(${jsq(k)})`:`act('item',{item:${jsq(k)}})`,'use')}</div>`; }).join('')
+        :actBtn('Use',0,(it.hp||it.ap)&&me().hp!==undefined?`useOn(${jsq(k)})`:`act('item',{item:${jsq(k)}})`,'use')}</div>`; }).join('')
     : `<div class="empty2">Pack is empty. Monsters drop loot when they are <b>slain</b> — not when they flee.</div>`; }
 
 /* ===================== banter ===================== */
@@ -383,6 +440,13 @@ const testAsk = e => { const m=mon(e.test); if(!m) return '';
   if(testOn(m)) return `<div class="offers"><span>🧪 ${testOn(m).parked?'waiting for your terminal':'testing now'}</span></div>`;
   if(!alive(m)||!(m.wants||[]).length) return '';
   return `<div class="offers">${actBtn('🧪 Test it',1,`openTest(${m.id})`)}</div>`; };
+const wanted = () => (S.log||[]).filter(e=>e.req&&e.req.ok==null&&(S.items||{})[e.req.item]);
+const reqAsk = e => { const r=e.req, it=(S.items||{})[r.item];
+  if(r.ok!=null) return `<div class="offers"><span class="${r.ok?'yes':''}">${r.ok?'✓ you said yes':'you said no'}</span></div>`;
+  if(!it) return '<div class="offers"><span>it is gone now</span></div>';
+  if(S.status!=='open') return '';
+  const say=ok=>`this.closest('.offers').classList.add('sent');act('grant',{req:${r.id},ok:${ok}})`;
+  return `<div class="offers"><button onclick="${say(true)}">${it.ic||'🎁'} Go ahead</button><button onclick="${say(false)}">Keep it</button></div>`; };
 const later = e => (S.mail||[]).filter(x=>x.id===e.msg&&!(S.typing||[]).includes(x.to)).map(x=>{ const p=nameOf(x.to);
   const when = isDown(P()[x.to]) ? 'is back at the tavern, and did not answer' : S.turn==='hand' ? 'will answer once you end your turn'
     : S.phase==='huddle' ? 'is in the huddle, and will answer before your turn' : 'is out exploring, and will answer at the huddle';
@@ -407,7 +471,7 @@ function dlgR(){
     return `<div class="msg ${e.pending?'pending':''} ${e.failed?'failed':''}">
       <div class="av" style="background:${who.col}1a">${who.ic}</div><div class="bd">
       <div class="nm" style="color:${who.col}">${who.n}${e.auto?'<span class="autot" title="SnarkGirl played this for you">🤖 auto</span>':''}<span class="rm"> R${e.round}${e.room?' · '+esc(e.room):''}</span>${tag}</div>
-      ${body}${e.msg?later(e):''}${doc}${ask}${e.test?testAsk(e):''}</div></div>`; }).join('')
+      ${body}${e.msg?later(e):''}${doc}${ask}${e.test?testAsk(e):''}${e.req?reqAsk(e):''}</div></div>`; }).join('')
     + [...(S.typing||[]),...(sgOwes()?['sg']:[])].map(k=>{ const p=nameOf(k);
         return `<div class="msg typing"><div class="av" style="background:${p.col}1a">${p.ic}</div>
           <div class="bd"><div class="nm" style="color:${p.col}">${p.n}</div>
@@ -454,7 +518,7 @@ function knownBefore(){ const k=(S.campaign||{}).known||[]; if(!k.length) return
     <span class="mfile">#${f.pr} · ${esc(f.file.split('/').pop())}${f.no?':'+f.no:''}${f.told?' · in its review':f.st==='slain'?' · confirmed, not posted':' · left open, not posted'}${(f.later||{}).v==='fixed'?` · fixed in #${f.later.pr}`:''}</span></div>`).join('')}</details>`; }
 function epilogue(){ const e=S.ending||{};
   return `<div class="av">🏁</div><div class="nar"><em>This delve is finished.</em>
-    ${e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">Open the review on GitHub</a> · `:''}Saved to <code>${esc(e.md)}</code>${spoils()}${onward()}</div>
+    ${e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">Open the review on GitHub</a> · `:''}Saved to <code>${esc(e.md)}</code>${spoils()}${chests().some(canResolve)?`<div style="margin-top:8px"><button class="tg" onclick="openResolve()">✅ Resolve settled comments on GitHub…</button></div>`:''}${onward()}</div>
     <button class="tg" onclick="reopen()">keep playing</button>`; }
 async function reopen(){ await send1('/reopen',{id:location.pathname.split('/')[2]}); }
 function narrate(){
@@ -474,6 +538,7 @@ function narrate(){
     +(fight.hand?' Only a live run can hurt it.':''));
   else if(weak&&!fight) bits.push(me().ap>=2 ? `${ref(weak)} is the softest target at ${weak.hp} HP, or go read something and raise what you find.`
                                              : `Not enough AP to open a fight. Raise something, or end your turn.`);
+  if(wanted().length) bits.push(`${wanted().map(e=>`${nameOf(e.who).n} is asking for <em>${esc(S.items[e.req.item].n)}</em>`).join(', ')}: see Banter.`);
   if(caveClear()) bits.push('<em>The '+(S.place?esc(S.place.n):'cave')+' is clear.</em> Nothing is standing and every room has been entered. Finish whenever you like.');
   else if(!up.length) bits.push('Nothing is standing. Go read something and raise what you find, or finish here.');
   bits.push(`<span class="tally">${n('slain')} slain · ${n('fled')} fled · ${up.length} standing</span>`);
@@ -490,7 +555,9 @@ function gone(){ const c=S.call||{};
            :`<span class="hintline">In your terminal, tell her: resume the delve for #${S.pr.number}</span>`}</div>
     ${c.can?`<button class="callher" onclick="callHer()">🕯️ Bring her back</button>`:''}</div>`; }
 function lanes(){
-  const P0=S.phase==='huddle'
+  const P0=S.phase==='look'
+    ? ['SnarkGirl takes a look','Everyone is back. Now she checks what somebody read and found nothing in.']
+    : S.phase==='huddle'
     ? ['The huddle','Everyone has heard everyone. Now they argue about it.']
     : ['The party has scattered','All at once, and nobody can see what the others found yet.'];
   const lane=p=>{ const mine=(S.progress||[]).filter(x=>x.who===p.id), last=mine[mine.length-1], prev=mine[mine.length-2];
@@ -504,6 +571,8 @@ function lanes(){
   const head=renderDM.stall
     ? gone()
     : `<div class="ph"><b>${P0[0]}</b> ${esc(sgDoing())||P0[1]} ${working?`<span class="cntw">${working} of ${crew.length} still working</span>`:''}</div><div class="sweep" aria-hidden="true"><i></i></div>`;
+  if(S.phase==='look') return head+`<div class="lanes"><div class="lane run" style="--c:#ff6b9d">${renderDM.stall?'<span class="ring"><span>🕯️</span></span>':ring('🕯️')}
+      <div><b>SnarkGirl</b><span class="now2">${esc(sgDoing()||'Looking for what somebody walked past')}</span></div></div></div>`;
   return head+`<div class="lanes">${crew.map(lane).join('')}</div>`; }
 const herTurn = () => `${ring('🕯️')}<div class="nar"><em>SnarkGirl is taking your turn.</em> ${esc(sgDoing()||'Thinking about your next move')}<span class="dots"></span></div>`;
 function toggleAuto(){ if(auto()){ act('auto',{on:false}); return; }
@@ -526,7 +595,7 @@ function renderDM(){
   autob.hidden=over; autob.setAttribute('aria-checked',auto()); autob.classList.toggle('on',auto()); document.body.classList.toggle('auto',auto());
   apbar.innerHTML=`${m.hp===undefined?'':hearts(m)+' · '}${'◆'.repeat(m.ap)}${'◇'.repeat(Math.max(0,m.apmax-m.ap))} <b>${m.ap}</b>/${m.apmax} AP · R${S.round}`;
   finb.hidden=over; finb.classList.toggle('glow',mine&&(caveClear()||lastStand())); presence();
-  turnp.textContent=over?'finished':mine?'your turn':auto()&&S.turn==='hand'?'your turn, on auto':S.phase==='huddle'?'party huddle':'party acting';
+  turnp.textContent=over?'finished':mine?'your turn':auto()&&S.turn==='hand'?'your turn, on auto':S.phase==='huddle'?'party huddle':S.phase==='look'?'SnarkGirl’s look':'party acting';
   turnp.className='turnpill '+(mine?'you':'them');
   endb.disabled=!mine||lastStand(); endb.hidden=over; endb.textContent=mine?(lastStand()?'🕯️ Last stand':'⏭️ End turn'):auto()?'🤖 On auto':'⏳ Not your turn';
   endb.title=mine?`You keep your ${m.ap} AP and gain 1 next round.`:'You can still steer from Banter.';
@@ -582,7 +651,7 @@ function askHelp(id){ const m=mon(id);
   ov.classList.add('on'); }
 function callPanel(id){ const m=mon(id); const s=signersOf(id);
   const up=crewOf().filter(p=>!isDown(p)), by=!s[m.by]&&isDown(P()[m.by]) ? ((up.find(p=>s[p.id])||up[0]||{}).id) : m.by;   // somebody stands in for them
-  const need=[...new Set([by,'hand','sg'].filter(Boolean))];
+  const need=[...new Set([m.by==='sg'?(crewOf().find(p=>s[p.id])||{id:up.length?'any':''}).id:by,'hand','sg'].filter(Boolean))];
   document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:#3a1a1a;border-color:#ff6b6b55">⚖️</div>
     <div><div class="nm" style="color:#ff6b6b">Call it on ${esc(m.name)}</div>
@@ -645,6 +714,8 @@ async function openFinish(){
      ${part('🌫️ Checked and cleared',g.fled,'Not bugs. The review lists what was checked, and why it is fine.')}
      ${!g.slain.length&&!g.corn.length&&!g.up.length?'<div class="hintline">No findings. The review will say what was checked.</div>':''}
      ${d.length?`<div class="hintline">🌑 ${d.length} file${d.length>1?'s':''} nobody entered. The review names ${d.length>1?'them':'it'}.</div>`:''}
+     ${chests().some(canResolve)?`<button class="replay" style="margin-top:10px" onclick="openResolve()">✅ ${chests().filter(canResolve).length} old comments are settled. Resolve on GitHub…</button>`:''}
+     ${chests().some(c=>c.state!=='open')?`<div class="hintline">🧰 Never opened: ${chests().filter(c=>c.state!=='open').map(c=>`${esc(c.who)} on <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.file.split('/').pop())}</a>`).join(', ')}. The review does not mention them.</div>`:''}
      <div class="exhl" style="margin-top:12px">In your words</div>
      <textarea id="fnotebox" class="atkbox" placeholder="Optional. Goes at the top." oninput="clearTimeout(FIN.t);FIN.t=setTimeout(preview,350)"></textarea>
    </div><div class="fprev">
@@ -697,6 +768,44 @@ function sheet(id){ const p=P()[id]; if(!p) return; const mx=20;
    <div class="bl">${esc(p.blurb)}</div>${p.id==='hand'?'':`<div class="rl">🧠 played by ${esc(p.model||'the same model as SnarkGirl')}</div>`}${(p.read||[]).length?`<div class="rl">📖 last read ${esc(p.read.slice(0,6).join(', '))}${p.read.length>6?` and ${p.read.length-6} more`:''}</div>`:''}
    <button class="cl" onclick="closeSheet()">close</button>`;
   ov.classList.add('on'); }
+/* Everyone who drinks here, on one page, and how to get one of them down here now. */
+function openParty(){ const seats=S.seats||4, full=crewOf().length>=seats, best=p=>Math.max(...p.stats.map(s=>+s[1]));
+  const row=c=>{ const p=(S.party||[]).find(x=>x.id===c.id&&!x.home), q=p||c, h=(S.heroes||{})[c.id], top=best(q);
+    const why=S.status!=='open'?'This delve is finished.':auto()?'SnarkGirl is playing your turns.':!myTurn()?'Wait for your turn.':lastStand()?'This is the last stand.':me().ap<2?'Costs 2 AP.':'';
+    return `<tr class="${p?'':'out'} ${isDown(p)?'fallen':''}"><td><span class="pi">${q.ic}</span></td>
+      <td><b style="color:${q.col}">${esc(q.n)}</b><i>${p?(isDown(p)?'down':'with you'+(p.model?', '+esc(p.model):'')):'at the tavern'}</i></td>
+      <td>${h?`${h.lv} <i>${esc(h.rank)}</i>`:'1 <i>Newcomer</i>'}</td>
+      <td><span class="xpb"><i style="width:${h?(h.xp-h.floor)/(h.next-h.floor)*100:0}%;background:${q.col}"></i></span><i>${h?h.xp:0}/${h?h.next:50}</i></td>
+      <td class="hearts">${q.hpmax===undefined?'':'♥ '+(p?p.hp+'/':'')+q.hpmax}</td><td>⚡ ${p?p.ap+'/':''}${q.apmax}</td>
+      ${q.stats.map(s=>`<td class="st ${+s[1]===top?'top':''}" style="${+s[1]===top?'color:'+q.col:''}">${s[1]}</td>`).join('')}
+      <td>${p?'':`<button class="tg" ${why?`disabled title="${why}"`:''} onclick="callIn('${c.id}')">🔔 call in <i>2 AP</i></button>`}</td></tr>`; };
+  const L=S.regulars||[], H=me(), h=(S.heroes||{}).hand;
+  document.getElementById('sheet').innerHTML=`<div class="roster">
+   <div class="h"><div class="av" style="background:#2b2440;border-color:#6b5a9e">👥</div>
+    <div><div class="nm" style="color:var(--gold)">Everyone</div><div class="tg3">${crewOf().length} of ${seats} seats taken${full?', so calling somebody in means sending somebody home':''}</div></div></div>
+   <div class="rtab"><table><thead><tr><th></th><th></th><th>Level</th><th>EXP</th><th>HP</th><th>AP</th>${(L[0]||{stats:[]}).stats.map(s=>`<th title="${esc(((S.tavern||{}).means||{})[s[0]]||'')}">${s[0]}</th>`).join('')}<th></th></tr></thead>
+    <tbody>${[...L].sort((a,b)=>crewOf().some(p=>p.id===b.id)-crewOf().some(p=>p.id===a.id)).map(row).join('')}
+    <tr><td><span class="pi">${H.ic}</span></td><td><b style="color:${H.col}">You</b><i>the Hand</i></td><td>${h?`${h.lv} <i>${esc(h.rank)}</i>`:'1 <i>Newcomer</i>'}</td>
+     <td><span class="xpb"><i style="width:${h?(h.xp-h.floor)/(h.next-h.floor)*100:0}%;background:${H.col}"></i></span><i>${h?h.xp:0}/${h?h.next:50}</i></td>
+     <td class="hearts">${H.hpmax===undefined?'':`♥ ${H.hp}/${H.hpmax}`}</td><td>⚡ ${H.ap}/${H.apmax}</td><td colspan="8"><i>the only one who can run it, or decide</i></td></tr></tbody></table></div>
+   <div class="hintline">A smaller party earns more: half as much again with one teammate, a quarter with two, a tenth with three.</div>
+   <button class="cl" onclick="closeSheet()">close</button></div>`;
+  ov.classList.add('on'); }
+function callIn(id){ const c=S.regulars.find(x=>x.id===id), full=crewOf().length>=(S.seats||4), list=modelList(crewOf());
+  const lv=(pools()[bestLevel()]||[]).map(m=>m.model), used=crewOf().map(p=>p.model), pick=lv.find(m=>!used.includes(m))??lv[0];
+  document.getElementById('sheet').innerHTML=`
+   <div class="h"><div class="av" style="background:${c.col}1a;border-color:${c.col}55">${c.ic}</div>
+    <div><div class="nm" style="color:${c.col}">Call in ${esc(c.n)}</div><div class="tg3">2 AP · they start next round</div></div></div>
+   <div class="bl" style="margin-top:10px">${esc(c.blurb)}</div>
+   ${full?`<div class="exhl" style="margin-top:12px">Who goes home?</div><select id="cswap" class="csel">${crewOf().map(p=>`<option value="${p.id}" ${isDown(p)?'disabled':''}>${esc(p.n)}${isDown(p)?', down':p.hp===undefined?'':`, ♥ ${p.hp}/${p.hpmax}`}</option>`).join('')}</select>
+     <div class="hintline">What they found stays. The new one takes over their wounds, so nobody walks in fresher than the one who left.</div>`:''}
+   <div class="exhl" style="margin-top:12px">Played by</div><select id="cmodel" class="csel">${modelOptions(list,pick)}</select>
+   <textarea id="cwhy" class="atkbox" style="min-height:52px" placeholder="What do you need them for? Optional, and they answer it first."></textarea>
+   <div style="display:flex;gap:7px;margin-top:10px"><button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="sendFor('${id}')">🔔 Call them in · 2 AP</button>
+    <button class="cl" style="margin:0;flex:0 0 110px" onclick="openParty()">back</button></div>`; }
+async function sendFor(id){ const sw=document.getElementById('cswap');
+  if(sw&&!sw.value){ T('Pick who goes home.'); return; }
+  if(await act('summon',{who:id,model:modelList(crewOf())[+cmodel.value][0],swap:sw?sw.value:undefined,text:cwhy.value.trim()})) closeSheet(); }
 function closeSheet(){ ov.classList.remove('on'); }
 
 /* ===================== raise from a line ===================== */
@@ -811,7 +920,10 @@ function shake(){ const a=document.querySelector('.app'); a.classList.add('shake
 function replayLast(){ const e=(S.log||[]).filter(x=>x.beat==='kill').pop();
   if(!e){ T('Nothing has been slain yet.'); return; } BEATS=BEATS.then(()=>playBeat(e)); }
 async function playBeat(e){
+  if(e.beat==='chest'){ beep('loot'); T(e.icon+' A chest is open.'); await sleep(900); return; }
   const m=mon(e.monster); if(!m) return;
+  if(e.beat==='mimic'){ beep('hit'); shake(); T('🧰 That chest was a mimic!'); await sleep(1200); return; }
+  if(e.beat==='ambush'){ beep('hit'); shake(); T(`🗡️ ${m.name} attacks ${nameOf(e.prey).n}!`); await sleep(1200); return; }
   if(e.beat==='down'){ beep('kill'); shake(); T(e.who==='hand'?'💔 You are out of HP.':`💔 ${nameOf(e.who).n} is down.`); await sleep(1200); return; }
   // a hit is a flinch, not a cutscene - and nothing interrupts someone typing
   if(e.beat==='hit' || composing()){ beep(e.beat); if(e.beat!=='flee') shake();
@@ -823,9 +935,10 @@ async function playBeat(e){
   beep(kind);
   if(kind==='kill') shake();
   await sleep(200);
-  const col = kind==='kill'?'#ff6b6b' : '#9b90b4', word = kind==='kill'?'Slain' : 'Fled';   // blackletter capitals are unreadable
+  const col = kind==='kill'?'#ff6b6b' : '#9b90b4', word = kind==='kill'?'Slain' : spectre(m)?'Spectre' : 'Fled';   // blackletter capitals are unreadable
   const who=nameOf(e.who);
   const sub = kind==='kill' ? `${who.ic} ${who.n} lands the killing blow · ${Object.keys(signersOf(m.id)).length} signed`
+            : spectre(m) ? `It was never real, and ${esc(nameOf(m.caught.who).n)} had missed nothing.`
             : 'It was not a bug. No kill, no reward, and the room is empty now.';
   fx.innerHTML+=`<div class="beat"><div class="mname" style="color:${col}">${esc(m.name)}</div>
     <div class="sub2">${sub}</div><div class="stamp" style="color:${col}">${word}</div></div>`;
@@ -859,14 +972,15 @@ function renderAll(){
     fresh.filter(e=>e.beat).forEach(e=>{ BEATS=BEATS.then(()=>playBeat(e)).catch(()=>{}); }); }
   if(lastTurn==='party'&&S.turn==='hand') beep('turn');
   lastTurn=S.turn; }
-function rail(){ rail_el.innerHTML=(S.party||[]).map((p,i)=>{
+function rail(){ rail_el.innerHTML=(S.party||[]).filter(p=>!p.home).map((p,i)=>{
   const n=(S.monsters||[]).filter(m=>m.by===p.id&&alive(m)).length;
   return (p.id==='hand'&&i?'<div class="railsep"></div>':'')+
    `<div class="por ${isDown(p)?'fallen':''}" data-id="${p.id}" style="background:${p.col}1a" onclick="sheet('${p.id}')" title="${p.n}">
     ${p.ic}${n?`<span class="cnt">${n}</span>`:''}
     <span class="apd" style="color:${p.col}">${'◆'.repeat(p.ap)}${'◇'.repeat(Math.max(0,p.apmax-p.ap))}</span>
     ${p.hp===undefined?'':`<span class="php" title="${p.hp} of ${p.hpmax} HP"><i style="height:${Math.max(0,p.hp/p.hpmax*100)}%" class="${p.hp<=p.hpmax/3?'low':''}"></i></span>`}
-    <span class="n" style="color:${p.col}">${p.n}</span></div>`; }).join(''); }
+    <span class="n" style="color:${p.col}">${p.n.replace('The ','')}</span></div>`; }).join('')
+  +`<button class="everyone" onclick="openParty()" title="Everyone, with their stats. Call somebody in from here." aria-label="Everyone">👥</button>`; }
 
 let TT; function T(m){ to.textContent=m; to.classList.add('on');
   clearTimeout(TT); TT=setTimeout(()=>to.classList.remove('on'),2800); }

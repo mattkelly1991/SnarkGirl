@@ -172,6 +172,15 @@ def report(st, note=''):
     for m in g['fled']:
         out += cleared([m]) + ['  ' + reworded(a) for a in m.get('amended', []) if a['was']]
     out += ['']
+    if any(c['state'] != 'gone' for c in st['chests']):
+        out += ['## Old review comments (%d)' % sum(c['state'] != 'gone' for c in st['chests']), '']
+        for c in st['chests']:
+            what = {'treasure': 'already fixed', 'spectre': 'was never true', 'mimic': 'still applies', 'empty': 'not a problem now',
+                    'scroll': {'keep': 'you still want it', 'drop': 'you let it go'}.get(c.get('choice'), 'yours to decide')}.get(c.get('is'), 'not checked')
+            if c['state'] != 'gone':
+                out += ['- **%s%s** [%s](%s) on %s: %s %s' % (what, ', resolved' if c.get('resolved') else '', unping(c['who']), c['url'], where(c),
+                                                              prose(c['said'][0]['text'])[:200], '(%s)' % prose(c['proof']) if c.get('proof') else '')]
+        out += ['']
     if g['banished']:
         out += ['## Not worth fixing (%d)' % len(g['banished']), '']
         out += ['- **%s** %s: %s' % (prose(m['ttl']), where(m), prose(
@@ -224,6 +233,8 @@ def review(st, picks=None, note='', event='COMMENT'):
     chosen = [m for m in g['slain'] + g['cornered'] + g['standing'] if m['id'] in picks]
     fixed = [m for m in chosen if (m.get('later') or {}).get('v') == 'fixed']
     chosen = [m for m in chosen if m not in fixed]
+    old = [(m, B.need_chest(st, m['chest'])) for m in chosen if m.get('chest') is not None]
+    chosen = [m for m in chosen if m.get('chest') is None]
     bugs = sum(1 for m in chosen if m['st'] == 'slain')
     asks = len(chosen) - bugs
     say = lambda n, one, many: '%d %s' % (n, one if n == 1 else many)
@@ -235,6 +246,12 @@ def review(st, picks=None, note='', event='COMMENT'):
                              'body': '\n'.join(write(m)).strip()})
         else:
             body += [where(m), ''] + write(m)
+    if old:                                # already said on the PR, so point at it instead of saying it twice
+        body += ['## Earlier comments that still apply', '']
+        for m, c in old:
+            body += ['- **%s%s** %s: [%s\u2019s comment](%s). %s' % ('' if m['st'] == 'slain' else 'Question: ', outside(st, m['ttl'], m), where(m),
+                                                                      unping(c['who']), c['url'], outside(st, m['why'], m))]
+        body += ['']
     if fixed:
         body += ['## Fixed later in this stack', '', 'Worth knowing if these PRs do not merge together.', '']
         body += ['- **%s** %s: fixed in #%d. %s' % (outside(st, m['ttl'], m), where(m), m['later']['pr'], outside(st, m['later']['why'], m))

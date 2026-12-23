@@ -8,6 +8,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.29.0] - 2026-12-23
+
+### Added
+
+- **Old review comments are chests in The Delve.** Every unresolved comment on the
+  PR, from Copilot, Claude or a person, starts sealed. A teammate checks it against
+  the code: already fixed is treasure, never true is a spectre, a matter of taste is
+  a scroll for you, and one that still applies is a mimic that bites.
+  - Treasure and spectres need a second teammate to agree.
+  - You can resolve settled comments on GitHub from the board. Only your click does
+    that, and not if somebody has replied since.
+  - The review points at a comment that still applies instead of repeating it.
+- **SnarkGirl takes a look of her own in The Delve**, every round, after the party
+  reports: only at files a teammate read and found nothing in.
+- **Attacks of opportunity.** What she finds there attacks the teammate who missed
+  it, and puts them in a fight they have to settle. It never takes their last HP.
+- **Spectres.** If it was never a real bug, the wounds fade, and that teammate gets
+  an item and EXP. A teammate's own finding that flees still gives nothing.
+- SnarkGirl's findings need a teammate who checked them, and she cannot prove
+  them herself.
+
+- **Everyone on one page.** A button under the portraits shows all seven regulars
+  with their level, EXP, HP, AP and stats, in the party or not.
+- **Call somebody in halfway**, for 2 AP, from that page. If the table is full they
+  take somebody's place, and their wounds.
+- **Small parties earn more EXP:** half as much again with one teammate, a quarter
+  with two, a tenth with three.
+- **Teammates can ask for items in your pack.** You say yes or no; on Auto,
+  SnarkGirl does. AP items can go to a teammate now too.
+
+### Changed
+
+- The tavern no longer asks for a model level. Everyone starts on the best models on
+  offer, and you can change each teammate's on the party page.
+- Everyone is fully healed between the chapters of a campaign. It used to be half.
+
 ## [1.28.1] - 2026-12-22
 
 ### Changed

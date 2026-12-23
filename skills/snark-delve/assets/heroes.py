@@ -8,6 +8,8 @@ and it pays for being right rather than for being loud:
   a refutation of something that then fled
   a test somebody called for, when it settled the matter
   clearing your own finding
+  being attacked by something that was never real
+  opening an old review comment, or agreeing on what was in it
   being there at the end
 
 Finding something pays nothing by itself. Nothing SnarkGirl plays on Auto counts
@@ -20,11 +22,13 @@ import json, os
 
 import board as B
 import delve
+import party as P
 
 KILL = {'low': 10, 'med': 20, 'high': 30}
-ASSIST, REFUTED, SETTLED, OWNED_UP, THERE = 5, 10, 10, 5, 10
+ASSIST, REFUTED, SETTLED, OWNED_UP, THERE, WRONGED, OPENED = 5, 10, 10, 5, 10, 10, 10
 RANKS = [(1, 'Newcomer'), (3, 'Regular'), (5, 'Veteran'), (8, 'Legend')]
 HEART_AT = (2, 5, 8)             # one more HP at each
+FEW = {1: .5, 2: .25, 3: .1}     # what a small party earns on top, by its size
 KIT_AT = 3                       # a teammate gets one more AP, which is more time; the Hand brings a draught
 
 
@@ -68,12 +72,15 @@ def earned(st):
         mid, name = str(m['id']), m['name']
         if m['st'] == 'slain':
             if not played_for_them(st, m):
-                pay(m['by'], KILL[m['sev']], 'found %s' % name)
+                # an old comment that is still right was somebody else's find
+                pay(m['by'], *((ASSIST, 'proved an old comment right: %s' % name) if m.get('chest') is not None else (KILL[m['sev']], 'found %s' % name)))
             for who in dict.fromkeys(b['by'] for b in st['bouts'].get(mid, [])
                                      if b.get('took', b.get('dmg')) and not b.get('withdrawn') and not played_for_them(st, m, b)):
                 if who != m['by']:
                     pay(who, ASSIST, 'helped bring down %s' % name)
         if m['st'] == 'fled':
+            if 'paid' in (m.get('caught') or {}):
+                pay(m['caught']['who'], WRONGED, 'saw through %s, which was never real' % name)
             for who in dict.fromkeys(t['who'] for t in m.get('takes', []) if t['stance'] == 'refute'):
                 pay(who, REFUTED, 'was right about %s' % name)
             if any(e.get('beat') == 'flee' and e.get('monster') == m['id'] and e['who'] == m['by'] for e in st['log']):
@@ -83,10 +90,19 @@ def earned(st):
                 pay(who, SETTLED, 'called for the test that settled %s' % name)
             if mid in ordered:
                 pay('hand', SETTLED, 'had %s tested' % name)
+    for c in st.get('chests', []):
+        if c['state'] == 'open' and c['is'] in ('treasure', 'spectre'):
+            pay(c['opener'], OPENED, 'opened the chest on %s' % B.spot(c))
+            pay(c['second'], ASSIST, 'agreed on the chest on %s' % B.spot(c))
     if st['round'] > 1:
         for p in st['party']:
-            if not B.down(p):
+            if not B.down(p) and p.get('joined', 0) < st['round']:
                 pay(p['id'], THERE, 'saw it through')
+    size = len(B.seated(st))               # going down, or being called in late, makes a party no smaller
+    for who, rows in out.items():
+        more = round(sum(n for n, _ in rows) * FEW.get(size, 0))
+        if more:
+            rows.append([more, 'a party of only %d' % size])
     return {who: rows for who, rows in out.items() if rows}
 
 
@@ -158,15 +174,25 @@ def bank(sid, st):
 def outfit(st, known):
     """Setting out: everyone brings what they have learned."""
     for p in st['party']:
-        me = known.get(p['id']) or sheet(0)
-        p.update(lv=me['lv'], rank=me['rank'])
-        more = sum(1 for at in HEART_AT if me['lv'] >= at)
-        p['hp'] += more
-        p['hpmax'] += more
-        if me['lv'] >= KIT_AT:
-            if p['id'] == 'hand':
-                st['items']['flask'] = {'n': 'Your Old Flask', 'ic': '\U0001F9C9', 'kind': 'potion', 'hp': 2,
-                                        'use': 'Drink it for 2 HP. You never leave without it.', 'from': 'your own pocket'}
-            else:
-                p['ap'] += 1
-                p['apmax'] += 1
+        grow(p, known.get(p['id']))
+        if p['id'] == 'hand' and p['lv'] >= KIT_AT:
+            st['items']['flask'] = {'n': 'Your Old Flask', 'ic': '\U0001F9C9', 'kind': 'potion', 'hp': 2,
+                                    'use': 'Drink it for 2 HP. You never leave without it.', 'from': 'your own pocket'}
+
+
+def grow(p, me):
+    """What somebody's level gives them, on top of their class."""
+    me = me or sheet(0)
+    p.update(lv=me['lv'], rank=me['rank'])
+    more = sum(1 for at in HEART_AT if me['lv'] >= at)
+    p['hp'] += more
+    p['hpmax'] += more
+    if me['lv'] >= KIT_AT and p['id'] != 'hand':
+        p['ap'] += 1
+        p['apmax'] += 1
+    return p
+
+
+def regulars(known):
+    """All seven as they would walk in now, for the party page."""
+    return [grow({k: v for k, v in c.items() if k not in ('lens', 'intro')}, known.get(c['id'])) for c in P.CLASSES]

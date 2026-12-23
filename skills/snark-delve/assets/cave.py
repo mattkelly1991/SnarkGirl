@@ -12,6 +12,7 @@ import json, os, re, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board as B
+import chests
 import party as P
 
 SETTLES = 'Find out whether they run, or skip.'
@@ -182,25 +183,17 @@ def build(pr, repo, worktree, below=None, whole=None):
     for line in (checks or 'no checks reported').split('\n'):
         say('  ' + ' '.join(line.split('\t')[:2]))
 
-    owner, name = repo.split('/')
-    threads = sh(['gh', 'api', 'graphql', '-f', 'query='
-                  '{repository(owner:"%s",name:"%s"){pullRequest(number:%d){reviewThreads(first:100)'
-                  '{totalCount nodes{isResolved path line comments(first:1){nodes{author{login} body}}}}}}}'
-                  % (owner, name, pr)])
-    try:
-        rt = json.loads(threads)['data']['repository']['pullRequest']['reviewThreads']
-    except (ValueError, KeyError, TypeError):
+    threads = chests.fetch(sh, repo, pr)
+    if threads is None:
         say('\nREVIEW THREADS: could not be read')
         return st, '\n'.join(brief)
-    ns = rt['nodes']
-    st['tavern']['threads'] = sum(1 for n in ns if not n['isResolved'])
-    say('\nREVIEW THREADS: %d (%d unresolved in the first %d)' % (
-        rt['totalCount'], sum(1 for n in ns if not n['isResolved']), len(ns)))
-    for n in ns:
-        c = n['comments']['nodes']
-        if c:
-            say('  [%s] %s:%s  %s — %s' % (
-                'res' if n['isResolved'] else 'open', n['path'], n['line'],
-                (c[0]['author'] or {}).get('login', '?'), ' '.join(c[0]['body'].split())[:90]))
+    if not whole:                          # the finale's own PR had its chapter already
+        chests.sync(st, threads)
+    st['tavern']['threads'] = sum(1 for t in threads if not t['isResolved'])
+    say('\nREVIEW THREADS: %d, %d of them unresolved. Unresolved ones are chests on the board; see `dm.py chest <id>`.' % (
+        len(threads), st['tavern']['threads']))
+    for t in threads:
+        c = chests.chest(t)
+        say('  [%s] %s:%s  %s \u2014 %s' % ('res' if t['isResolved'] else 'open', c['file'], c['no'], c['who'], ' '.join(c['said'][0]['text'].split())[:90]))
 
     return st, '\n'.join(brief)

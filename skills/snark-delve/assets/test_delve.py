@@ -11,6 +11,7 @@ sys.path.insert(0, HERE)
 import board as B
 import campaign
 import cave
+import chests
 import crew
 import delve
 import ending
@@ -48,6 +49,19 @@ def do(st, kind, **kw):
     if kind == 'engage':
         kw.setdefault('claim', 'is this right?')
     return B.apply(st, dict(kind=kind, **kw))
+
+
+def talk(st):
+    """On to the huddle, with SnarkGirl's look in between."""
+    if st['phase'] == 'scatter':
+        B.look(st)
+    B.huddle(st)
+
+
+def back(st):
+    if B.skipped_look(st):
+        B.look(st)
+    B.hand_back(st)
 
 
 class Rules(unittest.TestCase):
@@ -137,7 +151,7 @@ class Rules(unittest.TestCase):
         self.assertIsNone(st['bouts']['1'][0]['defence'], 'a teammate must not take the reply')
         B.damage(st, 1, 0, 'hand', defence='it is clamped')
         self.assertEqual(st['bouts']['1'][0]['defence'], 'it is clamped')
-        B.hand_back(st)
+        back(st)
 
     def test_hand_only_monsters_ignore_reading(self):
         st = table(hand=1)
@@ -199,20 +213,20 @@ class Huddle(unittest.TestCase):
         st = self.scatter()
         self.refused('Call the huddle', B.take, st, 2, 'oracle', 'back', 'yes')
         self.refused('weighed in on Fresh', B.hand_back, st)
-        B.huddle(st)
+        talk(st)
         self.refused('weighed in on Fresh', B.hand_back, st)
         self.refused('Somebody else', B.take, st, 2, 'ranger', 'back', 'I am right')
         self.refused('Say why', B.take, st, 2, 'oracle', 'refute', ' ')
         B.take(st, 2, 'oracle', 'refute', 'dev already fixed it')
-        B.hand_back(st)
+        back(st)
         self.assertEqual((st['turn'], st['phase']), ('hand', None))
 
     def test_older_and_refuted_findings_do_not_block(self):
         st = self.scatter()
-        B.huddle(st)
+        talk(st)
         B.flee(st, 2, 'oracle', 'proven fine')
         B.add_monster(st, monster(name='Born of the huddle', by='delver'))
-        B.hand_back(st)
+        back(st)
 
     def test_progress_keeps_one_lane_each(self):
         st = self.scatter()
@@ -298,7 +312,7 @@ class Auto(unittest.TestCase):
         self.assertEqual((st['turn'], B.hand(st)['ap']), ('party', 4))
         self.refused('not your turn', B.play, st, 'endturn')
         B.damage(st, 1, 2, 'hand', defence='fine')
-        B.hand_back(st)
+        back(st)
         B.play(st, 'call', monster=1)
         self.assertEqual(st['sign']['1'], {'hand': 'auto'})
         B.sign(st, 1, 'oracle')
@@ -313,7 +327,7 @@ class Auto(unittest.TestCase):
         do(st, 'auto', on=True)
         for _ in range(3):
             B.play(st, 'endturn')
-            B.hand_back(st)
+            back(st)
             self.refused('Auto stays on', B.rest, st, 'I think I am done')
         do(st, 'auto', on=False)
         self.refused('took their turns back', B.play, st, 'endturn')
@@ -394,7 +408,7 @@ class HitPoints(unittest.TestCase):
             B.hurt(st, who, 99, st['monsters'][0])
         self.assertFalse(B.last_stand(st), 'the ranger still stands')
         self.refused('land it as sg', B.damage, st, 1, 1, 'oracle', 'one more')
-        B.hand_back(st)                                           # nobody else can weigh in, and the oracle cannot answer
+        back(st)                                           # nobody else can weigh in, and the oracle cannot answer
         st['monsters'][0]['hp'] = 0
         for w in ('sg',):
             B.sign(st, 1, w)
@@ -412,7 +426,7 @@ class HitPoints(unittest.TestCase):
         B.damage(st, 1, 2, 'hand', defence='fair')
         self.assertTrue(B.last_stand(st))
         self.assertIn('last stand', st['log'][-1]['text'])
-        B.hand_back(st)
+        back(st)
         for kind, kw in (('endturn', {}), ('engage', {'monster': 2}), ('test', {'monster': 2}), ('raise', {'claim': 'x', 'file': F})):
             self.refused('last stand', do, st, kind, **kw)
         do(st, 'call', monster=1)
@@ -452,6 +466,230 @@ class HitPoints(unittest.TestCase):
         self.assertEqual(st['items'], {})
 
 
+class CalledIn(unittest.TestCase):
+    refused = Rules.refused
+
+    def table(self):
+        st = table()
+        st['tavern'] = {'pools': {'solid': [{'model': 'm', 'label': 'M'}]}}
+        return st
+
+    def test_into_a_free_seat(self):
+        st = self.table()
+        for bad, kw in (('already with you', {'who': 'ranger'}), ('Nobody called', {'who': 'x'}), ('behind the bar', {'who': 'warden', 'model': 'z'})):
+            self.refused(bad, do, st, 'summon', **dict({'model': 'm'}, **kw))
+        do(st, 'summon', who='warden', model='m', text='who may open this?', heroes={'warden': heroes.sheet(150)})
+        w = B.member(st, 'warden')
+        self.assertEqual((w['hp'], w['apmax'], B.hand(st)['ap'], st['party'][-1]['id'], st['turn']), (9, 6, 3, 'hand', 'hand'))
+        self.assertNotIn('heroes', st['actions'][-1])
+        self.assertEqual(st['mail'][0]['to'], 'warden')
+        do(st, 'endturn')
+        st['pr']['worktree'] = '/x'
+        text = crew.brief(st, w, 'go', False)
+        self.assertTrue('JUST BEEN CALLED IN' in text and 'who may open this?' in text and 'it breaks' in text)
+        self.assertNotIn('JUST BEEN', crew.brief(st, B.member(st, 'ranger'), 'go', False))
+
+    def test_a_full_table_swaps_wounds_and_all(self):
+        st = self.table()
+        do(st, 'summon', who='warden', model='m')
+        B.hand(st)['ap'] = 5
+        self.refused('Say who goes home', do, st, 'summon', who='bard', model='m')
+        B.member(st, 'oracle').update(hp=2)                        # 2 of 5, and it found the only monster
+        st['eng']['1'] = 'oracle'
+        do(st, 'summon', who='bard', model='m', swap='oracle')
+        self.assertEqual((B.member(st, 'bard')['hp'], len(B.seated(st)), st['eng']), (3, 4, {}))
+        self.assertNotIn('oracle', [p['id'] for p in B.mates(st)])
+        st['monsters'][0]['hp'] = 0
+        for w in ('sg', 'ranger'):
+            B.sign(st, 1, w)
+        do(st, 'call', monster=1)
+        B.slay(st, 1, 'sg')
+        self.assertIn('found The Wyrm', [w for _, w in heroes.earned(st)['oracle']], 'what they found is still theirs')
+        self.assertNotIn('oracle', [p['id'] for p in campaign.left_behind(st)['party']])
+        B.hand(st)['ap'] = 5
+        B.member(st, 'delver')['hp'] = 0
+        self.refused('keeps the seat', do, st, 'summon', who='oracle', model='m', swap='delver')
+        do(st, 'summon', who='oracle', model='m', swap='bard')     # and back again
+        self.assertEqual([p['id'] for p in st['party']].count('oracle'), 1)
+
+    def test_it_cannot_undo_the_last_stand_or_happen_on_auto(self):
+        st = self.table()
+        do(st, 'auto', on=True)
+        self.refused('Not on auto', B.play, st, 'summon', who='bard', model='m')
+        do(st, 'auto', on=False)
+        for p in B.seated(st):
+            p['hp'] = 0
+        self.refused('last stand', do, st, 'summon', who='bard', model='m')
+
+    def test_a_small_party_earns_more(self):
+        def party_of(n):
+            st = table()
+            st['party'] = P.assemble([(c, None) for c in ('oracle', 'ranger', 'delver', 'bard')[:n]])
+            st['monsters'][0]['st'] = 'slain'
+            return sum(n for n, _ in heroes.earned(st)['oracle'])
+        self.assertEqual([party_of(n) for n in (1, 2, 3, 4)], [45, 38, 33, 30])
+
+
+class Asking(unittest.TestCase):
+    refused = Rules.refused
+
+    def table(self):
+        st = table()
+        st['items'] = {'t': {'n': 'Tonic', 'kind': 'potion', 'hp': 2}, 'g': {'n': 'Gold', 'kind': 'potion', 'ap': 1}}
+        B.member(st, 'ranger').update(hp=3, ap=2)
+        return st
+
+    def test_the_hand_says_yes_or_no_on_any_turn(self):
+        st = self.table()
+        do(st, 'endturn')
+        self.refused('Say what for', B.ask_item, st, 'ranger', 't', ' ')
+        self.refused('a waste', B.ask_item, st, 'oracle', 't', 'thirsty')
+        B.ask_item(st, 'ranger', 't', 'one more fight')
+        self.refused('already asked', B.ask_item, st, 'ranger', 't', 'please')
+        B.ask_item(st, 'oracle', 'g', 'the ranger needs time', to='ranger')
+        do(st, 'grant', req=1, ok=True)
+        self.assertEqual((B.member(st, 'ranger')['hp'], 't' in st['items'], st['turn']), (5, False, 'party'))
+        self.refused('Nobody is waiting', do, st, 'grant', req=1, ok=True)
+        do(st, 'grant', req=2, ok=False)
+        self.assertIn('g', st['items'])
+        self.assertEqual(B.requests(st), [])
+        st['turn'] = 'hand'
+        do(st, 'item', item='g', to='ranger')
+        self.assertEqual(B.member(st, 'ranger')['ap'], 4, 'AP can go to a teammate')
+
+    def test_on_auto_snarkgirl_answers(self):
+        st = self.table()
+        B.ask_item(st, 'ranger', 't', 'one more fight')
+        self.refused('Auto is off', B.play, st, 'grant', req=1, ok=True)
+        do(st, 'auto', on=True)
+        B.play(st, 'grant', req=1, ok=True)
+        self.assertTrue(st['log'][-1]['auto'])
+        self.assertEqual(B.member(st, 'ranger')['hp'], 5)
+
+    def test_they_are_told_what_would_help(self):
+        st = self.table()
+        st['pr']['worktree'] = '/x'
+        self.assertIn('IN THE PACK', crew.brief(st, B.member(st, 'ranger'), 'go', False))
+        st['items'] = {}
+        self.assertNotIn('IN THE PACK', crew.brief(st, B.member(st, 'ranger'), 'go', False))
+
+
+class HerLook(unittest.TestCase):
+    """SnarkGirl hunts too, and has more to prove than anyone."""
+    refused = Rules.refused
+
+    def looking(self, *read, **kw):
+        st = table()
+        do(st, 'endturn')
+        for who in read:
+            B.read(st, who, ['Foo.cs'])
+        B.look(st)
+        B.add_monster(st, monster(name='Hers', by='sg', **kw))
+        return st, st['monsters'][-1]
+
+    def test_her_turn_comes_after_theirs_and_before_the_huddle(self):
+        st = table()
+        self.refused('once a round', B.look, st)
+        do(st, 'endturn')
+        self.refused('look first', B.huddle, st)
+        self.refused('own look', B.hand_back, st)
+        self.refused('still out', B.add_monster, st, monster(by='sg'))
+        for who in ('oracle', 'ranger', 'delver'):
+            B.read(st, who, ['Dark.cs'])
+        B.look(st)
+        self.refused('once a round', B.look, st)
+        for n in range(B.LOOKS):
+            B.add_monster(st, monster(name='N%d' % n, by='sg', file='Dark.cs'))
+        self.refused('enough for one look', B.add_monster, st, monster(by='sg', file='Dark.cs'))
+        self.refused('weighed in on N0', B.hand_back, st)
+        B.huddle(st)
+        B.add_monster(st, monster(name='A connection', by='sg'))
+        self.assertNotIn('caught', st['monsters'][-1], 'only her look can surprise anyone')
+        st = table()
+        do(st, 'endturn')
+        B.member(st, 'hand')['hp'] = 0
+        B.hand_back(st)                                           # the last stand waits for nobody
+
+    def test_she_only_looks_where_somebody_came_back_empty_handed(self):
+        st = table()                                              # the oracle found something in Foo.cs
+        B.read(st, 'ranger', ['Dark.cs'])                         # last round does not count
+        do(st, 'endturn')
+        for who in ('oracle', 'ranger', 'delver'):
+            B.read(st, who, ['Foo.cs'])
+        B.damage(st, 1, 0, 'delver', 'what if?', 'no')            # in a fight
+        B.look(st)
+        self.assertEqual([(p['id'], f) for p, f in B.empty_handed(st)], [('ranger', [F])])
+        self.refused('not yours to raise', B.add_monster, st, monster(by='sg', file='Dark.cs'))
+        B.add_monster(st, monster(name='Hers', by='sg'))
+        self.refused('not yours to raise', B.add_monster, st, monster(by='sg'))
+
+    def test_the_one_who_missed_it_is_in_that_fight_now(self):
+        st, m = self.looking('ranger', 'delver', sev='med')
+        self.assertEqual((m['caught'], st['eng']['2']), ({'who': 'ranger', 'hp': 2}, 'ranger'))
+        self.assertEqual(B.member(st, 'ranger')['hp'], 5)
+        st['pr']['worktree'] = '/x'
+        self.assertIn('YOU ARE IN A FIGHT', crew.brief(st, B.member(st, 'ranger'), 'go', True))
+        self.assertNotIn('YOU ARE IN A FIGHT', crew.brief(st, B.member(st, 'delver'), 'go', True))
+        B.huddle(st)
+        B.take(st, 2, 'delver', 'back', 'I see it too')
+        self.refused('weighed in on Hers', B.hand_back, st)       # they have to answer in person
+        B.take(st, 2, 'ranger', 'refute', 'guarded upstream')
+        B.hand_back(st)
+        do(st, 'engage', monster=2)                               # the player can still step in
+        self.assertEqual(st['eng']['2'], 'hand')
+        st = table()
+        do(st, 'endturn')
+        B.read(st, 'ranger', ['Foo.cs'])
+        B.member(st, 'ranger')['hp'] = 2
+        B.look(st)
+        B.add_monster(st, monster(by='sg', sev='high'))
+        self.assertEqual(B.member(st, 'ranger')['hp'], 1, 'never the last one')
+
+    def test_a_spectre(self):
+        st, m = self.looking('ranger', sev='med')
+        B.damage(st, 2, 0, 'ranger', 'it is guarded', 'is it?')
+        st['round'] += 5
+        B.prowl(st)
+        self.assertEqual((B.member(st, 'ranger')['hp'], m['caught']['hp']), (2, 3), 'it goes on hunting them, not the player')
+        B.flee(st, 2, 'ranger', 'guarded upstream')
+        self.assertEqual((B.member(st, 'ranger')['hp'], st['eng']), (7, {}))
+        self.assertEqual([(i['n'], i['hp'], i['qty']) for i in st['items'].values()], [('Jar of Ectoplasm', 2, 1)])
+        self.assertIn('was a spectre', st['log'][-1]['text'])
+        self.assertIn([10, 'saw through Hers, which was never real'], heroes.earned(st)['ranger'])
+        m.update(st='lurking')
+        B.flee(st, 2, 'sg', 'again')
+        self.assertEqual(sum(i['qty'] for i in st['items'].values()), 1, 'once')
+        st = table()                                              # their own finding is another matter
+        B.flee(st, 1, 'oracle', 'my mistake')
+        self.assertEqual((st['items'], st['log'][-1]['text'][:13]), ({}, 'The Wyrm fled'))
+
+    def test_a_delve_from_before_hp_has_fights_but_no_wounds(self):
+        st = table()
+        for p in st['party']:
+            del p['hp'], p['hpmax']
+        do(st, 'endturn')
+        B.read(st, 'ranger', ['Foo.cs'])
+        B.look(st)
+        B.add_monster(st, monster(by='sg'))
+        self.assertEqual(st['eng'], {'2': 'ranger'})
+        B.flee(st, 2, 'sg', 'fine')
+        self.assertNotIn('hp', B.member(st, 'ranger'))
+
+    def test_a_real_one_is_not(self):
+        st, m = self.looking('ranger', sev='med')
+        B.huddle(st)
+        self.refused('Somebody else has to prove it', B.damage, st, 2, 1, 'sg', 'I am right')
+        B.damage(st, 2, 2, 'oracle', 'it really leaks')
+        B.sign(st, 2, 'sg')
+        st['turn'] = 'hand'
+        do(st, 'call', monster=2)
+        self.refused('a teammate who checked it', B.slay, st, 2, 'sg')
+        B.sign(st, 2, 'oracle')
+        B.slay(st, 2, 'sg')
+        self.assertEqual(B.member(st, 'ranger')['hp'], 5)
+        self.assertFalse(any('never real' in why for _, why in heroes.earned(st)['ranger']))
+
+
 class Testing(unittest.TestCase):
     refused = Rules.refused
 
@@ -477,13 +715,13 @@ class Testing(unittest.TestCase):
         st = table()
         do(st, 'endturn')
         B.add_monster(st, monster(name='Fresh', by='ranger'))
-        B.huddle(st)
+        talk(st)
         self.refused('Say how', B.propose, st, 2, 'oracle', '')
         self.refused('not a teammate', B.propose, st, 2, 'hand', 'x')
         B.propose(st, 2, 'ranger', 'run it')
         self.refused('weighed in on Fresh', B.hand_back, st)          # calling for a test of your own is not a second opinion
         B.propose(st, 2, 'oracle', 'run it twice', 'quicker than reading')
-        B.hand_back(st)
+        back(st)
         m = B.monster(st, 2)
         self.assertEqual((m['settle'], m['wants'], m['hp']), ('run it twice', ['ranger', 'oracle'], 2))
         self.assertIn('asked for a test', '\n'.join(ending.argument(st, m)))
@@ -496,7 +734,7 @@ class Testing(unittest.TestCase):
         st = self.asked()
         self.refused('`park` it', B.settle, st, 1)
         B.park(st, 1, 'needs a terminal')
-        B.hand_back(st)
+        back(st)
         self.assertEqual(len(st['open']), 1)
         B.tested(st, 1, 'real', 'boom', out='x')
         self.assertEqual((st['open'], st['monsters'][0]['hp']), ([], 0))
@@ -566,7 +804,7 @@ class Tavern(unittest.TestCase):
         self.assertEqual((st['stage'], st['party'][0]['model']), ('delve', 'm1'))
         self.refused('already set out', go, 'delver')
         self.assertEqual((st['round'], st['turn'], st['phase']), (1, 'party', 'scatter'), 'the party opens round 1')
-        B.hand_back(st)
+        back(st)
         do(st, 'raise', file=F, claim='x')
         do(st, 'endturn')
         self.assertEqual((st['round'], st['turn']), (2, 'party'))
@@ -576,7 +814,7 @@ class Tavern(unittest.TestCase):
         B.quest(st, dict(QUEST))
         do(st, 'depart', party=[{'id': 'delver', 'model': 'm1'}])
         B.add_monster(st, monster(by='delver'))
-        B.hand_back(st)
+        back(st)
 
     def test_every_class_is_best_at_its_own_thing(self):
         tops = [max(c['stats'], key=lambda s: s[1])[0] for c in P.CLASSES]
@@ -854,7 +1092,7 @@ class Amend(unittest.TestCase):
         st = table(name='The Second Pour', ttl='retrying fails forever', why='there is no retry path')
         B.add_monster(st, monster(name='Premature Decanter', ttl='the upload returns 500'))
         do(st, 'endturn')
-        B.huddle(st)
+        talk(st)
         B.take(st, 1, 'ranger', 'refute', 'x')
         # saved before takes were checked on the way in
         st['monsters'][0]['takes'][0]['text'] = 'a retry fixes it, unlike Premature Decanter or #2, see PR #2'
@@ -871,7 +1109,7 @@ class Amend(unittest.TestCase):
         for old in ('forever', 'no retry path', 'it always fails', 'a retry fixes it'):
             self.assertNotIn(old, public)
             self.assertIn(old, md)
-        B.huddle(st)
+        talk(st)
         B.take(st, 1, 'delver', 'refute', 'still wrong')
         self.assertEqual(ending.disputed(st), {1: ['disputed: still wrong']}, 'a new objection counts again')
 
@@ -1054,7 +1292,7 @@ class Campaign(Home):
             self.assertIn(campaign.KNOWN, fh.read())
         st = self.set_out(two, 'ranger', 'bard')
         hp = {p['id']: p['hp'] for p in st['party']}
-        self.assertEqual(hp, {'ranger': 4, 'bard': 6, 'hand': 8}, 'half back; somebody new is fresh')
+        self.assertEqual(hp, {'ranger': 7, 'bard': 6, 'hand': 8}, 'everyone is healed, even who went down')
         self.assertEqual((st['items']['p']['n'], st['items']['a']['worn']), ('Tonic', 'hand'))
         self.assertIn(campaign.KNOWN, crew.brief(st, st['party'][0], 'go', False))
         self.refused('already being played', campaign.go_on, c, skip=True)
@@ -1137,14 +1375,130 @@ class Campaign(Home):
             B.apply(st, {'kind': 'depart', 'party': [{'id': 'ranger', 'model': 'm'}]})
 
 
+def thread(n, body='It leaks.', **kw):
+    return dict({'id': 'T%d' % n, 'isResolved': False, 'isOutdated': False, 'path': F, 'line': 11, 'comments': {'totalCount': 1, 'nodes': [
+        {'author': {'login': 'copilot-pull-request-reviewer'}, 'body': body, 'url': 'https://gh/c%d' % n, 'createdAt': '2026-12-01T00:00:00Z',
+         'originalCommit': {'oid': 'a' * 40}}]}}, **kw)
+
+
+class Chests(Home):
+    refused = Rules.refused
+
+    def table(self, n=2):
+        st = table()
+        chests.sync(st, [thread(i + 1) for i in range(n)])
+        return st
+
+    def test_they_follow_github(self):
+        st = self.table()
+        c = st['chests'][0]
+        self.assertEqual((c['who'], c['state'], c['line'], B.spot(c)), ('Copilot', 'sealed', 1, 'Foo.cs:11'))
+        self.assertEqual(chests.sync(st, [thread(1, 'It leaks. Edited.'), thread(3), thread(4, isResolved=True)]), 1)
+        self.assertEqual([(c['id'], c['state']) for c in st['chests']], [(1, 'sealed'), (2, 'gone'), (3, 'sealed')])
+        self.assertIn('Edited', st['chests'][0]['said'][0]['text'])
+        st['ending'] = {'url': 'https://gh/1'}
+        self.assertEqual(chests.sync(st, [thread(1), thread(3), thread(5, '**CRITICAL: it breaks**')]), 0, 'its own review is not a chest')
+        pages = iter([{'nodes': [thread(1)], 'pageInfo': {'hasNextPage': True, 'endCursor': 'x'}}, {'nodes': [thread(2)], 'pageInfo': {'hasNextPage': False}}])
+        got = chests.fetch(lambda cmd: json.dumps({'data': {'repository': {'pullRequest': {'reviewThreads': next(pages)}}}}), 'me/app', 1)
+        self.assertEqual(len(got), 2)
+        self.assertIsNone(chests.fetch(lambda cmd: '', 'me/app', 1))
+
+    def test_treasure_takes_proof_and_two_teammates(self):
+        st = self.table()
+        do(st, 'unlock', chest=1, to='ranger')
+        self.refused('already on that one', do, st, 'unlock', chest=1, to='oracle')
+        do(st, 'endturn')
+        st['pr']['worktree'] = '/x'
+        self.assertIn('SENT YOU TO CHECK', crew.brief(st, B.member(st, 'ranger'), 'go', False))
+        text = crew.brief(st, B.member(st, 'oracle'), 'go', False)
+        self.assertTrue('OLD REVIEW COMMENTS' in text and 'SENT YOU' not in text)
+        B.look(st)
+        self.refused('sent The Ranger', B.hand_back, st)
+        self.refused('Not sure', B.crack, st, 1, 'ranger', 'treasure', ' ')
+        self.refused('it is a mimic', B.crack, st, 1, 'ranger', 'mimic', 'x')
+        B.crack(st, 1, 'ranger', 'treasure', 'fixed in 4ab12c')
+        self.refused('second opinion', B.hand_back, st)
+        self.assertIn('SECOND OPINION', crew.brief(st, B.member(st, 'oracle'), 'go', True))
+        self.refused('other than', B.second, st, 1, 'ranger', True, 'me again')
+        self.refused('other than', B.second, st, 1, 'sg', True, 'me')
+        B.second(st, 1, 'oracle', False, 'that is another line')
+        self.assertEqual((st['chests'][0]['state'], st['items']), ('sealed', {}))
+        B.crack(st, 1, 'ranger', 'treasure', 'fixed on line 80')
+        B.second(st, 1, 'delver', True, 'I see it')
+        self.assertEqual((st['items']['old-gold']['ap'], B.settled(st['chests'][0])), (1, True))
+        B.crack(st, 2, 'oracle', 'spectre', 'the caller checks')
+        B.second(st, 2, 'ranger', True, 'it does')
+        B.hand_back(st)
+        got = heroes.earned(st)
+        self.assertEqual([sum(n for n, _ in got[w]) for w in ('ranger', 'oracle', 'delver')], [27, 22, 17], 'with a tenth on top, for a party of three')
+
+    def test_a_mimic_bites_and_is_not_said_twice(self):
+        st = self.table(1)
+        do(st, 'endturn')
+        B.add_monster(st, monster(name='The Lid', ttl='it still leaks', by='ranger', sev='med', chest=1))
+        self.assertEqual((B.member(st, 'ranger')['hp'], st['chests'][0]['is'], B.settled(st['chests'][0])), (5, 'mimic', False))
+        self.refused('already open', B.add_monster, st, monster(by='oracle', chest=1))
+        m = st['monsters'][1]
+        m.update(st='slain', hp=0)
+        self.assertIn([5, 'proved an old comment right: The Lid'], heroes.earned(st)['ranger'])
+        r = ending.review(st)
+        self.assertEqual(r['comments'], [])
+        self.assertIn('**it still leaks** `src/Foo.cs:11`: [Copilot\u2019s comment](https://gh/c1)', r['body'])
+        self.assertIn('0 confirmed issues', r['body'])
+        m.update(st='wounded', hp=1)
+        B.flee(st, 2, 'oracle', 'the caller checks')
+        self.assertEqual((st['chests'][0]['is'], B.settled(st['chests'][0])), ('empty', True))
+
+    def test_scrolls_are_for_the_hand_and_cannot_tell_is_an_answer(self):
+        st = self.table()
+        do(st, 'endturn')
+        B.crack(st, 1, 'ranger', 'scroll', 'only a naming preference')
+        B.stuck(st, 2, 'oracle', 'the old commit is gone')
+        self.assertEqual(st['chests'][1]['state'], 'sealed')
+        back(st)
+        self.refused('nothing to decide', do, st, 'scroll', chest=2, pick='drop')
+        self.assertFalse(B.settled(st['chests'][0]))
+        do(st, 'scroll', chest=1, pick='drop')
+        self.assertTrue(B.settled(st['chests'][0]))
+        self.assertIn('you let it go', ending.report(st))
+        self.assertNotIn('naming preference', json.dumps(ending.review(st)))
+
+    def test_only_settled_ones_are_resolved_and_not_over_a_reply(self):
+        st = self.table(3)
+        for c, n in zip(st['chests'], (1, 1, 1)):
+            c.update({'state': 'open', 'is': 'treasure', 'opener': 'ranger', 'second': 'oracle', 'proof': 'x'})
+        st['chests'][2]['is'] = 'mimic'
+        sid = self.put(st=st)
+        calls = []
+
+        def gh(query, tid):
+            calls.append((query.split('(')[0], tid))
+            return {'node': {'isResolved': False, 'comments': {'totalCount': 2 if tid == 'T2' else 1}}}
+        with mock.patch.object(chests, 'gh', gh):
+            for bad in ([], [3], [9]):
+                self.refused('settled', chests.resolve, sid, bad)
+            self.assertEqual(calls, [])
+            wrong = chests.resolve(sid, [1, 2])
+        self.assertEqual(calls, [('query', 'T1'), ('mutation', 'T1'), ('query', 'T2')])
+        self.assertIn('replied since', wrong[0])
+        st = B.load(delve.board_path(sid))
+        self.assertEqual([bool(c.get('resolved')) for c in st['chests']], [True, False, False])
+
+
 class Heroes(Home):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.dict(heroes.FEW, clear=True)               # the small-party bonus has a test of its own
+        p.start()
+        self.addCleanup(p.stop)
+
     def board(self):
         st = table(sev='med')                                     # the oracle's, slain
         B.add_monster(st, monster(name='Mirage', by='ranger'))    # refuted, and it fled
         B.add_monster(st, monster(name='Own Goal', by='delver'))  # its finder cleared it
         B.add_monster(st, monster(name='Loud', by='ranger', sev='high'))   # just standing there
         do(st, 'test', monster=1)
-        B.huddle(st)
+        talk(st)
         B.take(st, 2, 'oracle', 'refute', 'guarded')
         B.take(st, 4, 'oracle', 'refute', 'wrong, as it turns out')
         B.damage(st, 1, 1, 'delver', 'boom')
@@ -1277,7 +1631,7 @@ class Plain(unittest.TestCase):
     def test_it_is_refused_on_the_way_in(self):
         st = self.table(hp=9)
         do(st, 'test', monster=1)
-        B.huddle(st)
+        talk(st)
         bad = 'Trickster found it'
         for fn in (lambda: B.take(st, 1, 'ranger', 'back', bad), lambda: B.damage(st, 1, 1, 'ranger', bad),
                    lambda: B.damage(st, 1, 1, 'ranger', 'x', 'the card is cornered'), lambda: B.tested(st, 1, 'real', bad, out='x')):
@@ -1530,7 +1884,7 @@ class Jobs(Home):
         with B.transaction(self.path) as st:
             do(st, 'test', monster=1)
             B.park(st, 1, 'needs the terminal')
-            B.hand_back(st)
+            back(st)
         with open(os.path.join(delve.folder(self.sid), '.wake-cursor'), 'w') as fh:
             fh.write('99')
         self.assertFalse(keeper.waiting(B.load(self.path), self.sid))

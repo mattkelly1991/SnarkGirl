@@ -117,6 +117,8 @@ def new(pr, clone, below=None, whole=None):
     try:
         st, brief = cave.build(number, repo, tree, below, whole)
         st['pr'].update(clone=clone, worktree=tree, ref=label, finale=bool(whole))
+        import chests
+        chests.bring_commits(st)
         os.makedirs(folder(sid), exist_ok=True)
         with open(os.path.join(folder(sid), 'terrain.txt'), 'w', encoding='utf-8') as fh:
             fh.write(brief)
@@ -360,6 +362,15 @@ def main():
             news = moved(st)
             if news:
                 print('NOTE: ' + news)
+            if st['status'] == 'open' and not st['pr'].get('finale'):
+                import cave
+                import chests
+                threads = chests.fetch(cave.sh, st['pr']['repo'], st['pr']['number'])
+                with B.transaction(board_path(sid)) as st:
+                    new = chests.sync(st, threads or []) if threads is not None else 0
+                    chests.bring_commits(st)
+                if new:
+                    print('NOTE: %d unresolved review comment%s on the PR, now on the board as chests.' % (new, '' if new == 1 else 's'))
             serve()
             dm.show(st, sid)
             print('\nboard: %s/d/%s/' % (BASE, sid))

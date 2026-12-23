@@ -154,7 +154,7 @@ def left_behind(st):
     return {
         'at': end.get('at', time.time()), 'url': end.get('url'), 'md': end.get('md'), 'round': st['round'],
         'fled': sum(1 for m in st['monsters'] if m['st'] == 'fled'),
-        'party': [{k: p[k] for k in ('id', 'model', 'hp', 'hpmax') if k in p} for p in st['party']],
+        'party': [{k: p[k] for k in ('id', 'model', 'hp', 'hpmax') if k in p} for p in st['party'] if not p.get('home')],
         'items': st['items'],
         'found': [dict({k: m.get(k) for k in ('id', 'name', 'ttl', 'file', 'no', 'sev', 'st', 'later')}, told=was_told(m))
                   for m in st['monsters'] if m['st'] == 'slain' or (B.cornered(m) and not B.banished(st, m))]}

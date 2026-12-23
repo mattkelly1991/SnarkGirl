@@ -15,6 +15,7 @@
   GET  /d/<id>/inbox?since=N  LONG POLL for SnarkGirl: until action id > N exists
   POST /d/<id>/call           bring SnarkGirl back to an empty table
   POST /next                  {id} open a campaign's next chapter
+  POST /d/<id>/resolve        {chests} resolve old review comments on GitHub, as the player
   POST /d/<id>/preview        {picks, note, event} what finishing would produce
   POST /d/<id>/finish         {picks, note, post} the ending
 
@@ -27,6 +28,7 @@ from urllib.parse import urlparse, parse_qs
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board as B
 import campaign
+import chests
 import crew
 import delve
 import ending
@@ -113,6 +115,7 @@ class H(http.server.BaseHTTPRequestHandler):
         out = dict(st, listening=quiet < 5, quiet=quiet, typing=crew.typing(sid))
         if 'status' in st:
             out['heroes'], out['trail'] = heroes.everyone(), campaign.trail_of(st)
+            out['regulars'], out['seats'] = heroes.regulars(out['heroes']), party.MAX_PARTY
             out['call'] = keeper.status(st, sid, quiet)
         return out
 
@@ -218,7 +221,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if path == 'act':
                 msg.pop('auto', None)              # only dm.py plays on auto
                 msg.pop('heroes', None)            # nor does the page say what anyone has earned
-                if msg.get('kind') == 'depart':
+                if msg.get('kind') in ('depart', 'summon'):
                     msg['heroes'] = heroes.everyone()
                 with B.transaction(file) as st:
                     B.apply(st, msg)
@@ -228,6 +231,9 @@ class H(http.server.BaseHTTPRequestHandler):
             if path == 'call':
                 keeper.call(sid)
                 return self._json({'ok': True, 'board': self._board(sid, B.load(file))})
+            if path == 'resolve':
+                wrong = chests.resolve(sid, msg.get('chests') or [])
+                return self._json({'ok': True, 'wrong': wrong, 'board': self._board(sid, B.load(file))})
             if path == 'preview':
                 st = B.load(file)
                 review = ending.review(st, msg.get('picks'), msg.get('note', ''), msg.get('event') or 'COMMENT')

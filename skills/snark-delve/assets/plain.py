@@ -47,6 +47,8 @@ TALK = [
     (r"\b(?:in|from|with) The Delve\b", 'in ' + ME, None),
     (r"\b(two|three|four) of us\b", r'\1 separate checks', None),
     (r"\b(the|this|that|these|those|both|each|every|which|what the) monster(s?)\b", r'\1 finding\2', 'monster'),
+    (r"\b(the|this|that|a) (?:mimic|spectre)\b", r'\1 finding', 'mimic'),
+    (r"\b(the|this|that) (?:sealed |old )?chest\b", r'\1 earlier comment', 'chest'),
     (r"\b(clos(?:es?|ing)|see(?:ing)?|saw|read(?:ing)?|amend(?:s|ed|ing)?) (the|this|that|both|these) card(s?)\b(?! \w*(?:number|component|holder|layout|view|list))",
      r'\1 \2 finding\3', 'card'),
     (r"\b(the|this|that) card(?= (?:asked|asks|claims?|claimed|stands|is (?:right|wrong|proven|evidenced))\b)", r'\1 finding', 'card'),
@@ -58,7 +60,7 @@ TALK = [
 TALK = [(re.compile(p, re.I), new, word) for p, new, word in TALK]
 MAYBE = [(re.compile(p), word) for p, word in (
     (r'\b[Cc]ards?\b', 'card'), (r'\b[Cc]ornered\b', 'corner'), (r'\b[Hh]uddles?\b', 'huddle'), (r'\b[Mm]onsters?\b', 'monster'),
-    (r'\b[Ss]lain\b', 'slain'), (r'\b(?:[Ii]t|finding|claim|card) (?:has )?fled\b', 'fled'), (r'\b[Bb]anished\b', 'banish'), (r'\b\d+ (?:HP|AP)\b', None),
+    (r'\b[Ss]lain\b', 'slain'), (r'\b[Mm]imics?\b', 'mimic'), (r'\b[Ss]pectres?\b', 'spectre'), (r'\b[Cc]hests?\b', 'chest'), (r'\b(?:[Ii]t|finding|claim|card) (?:has )?fled\b', 'fled'), (r'\b[Bb]anished\b', 'banish'), (r'\b\d+ (?:HP|AP)\b', None),
     (r'\b[Tt]avern\b', 'tavern'), (r'\b[Dd]elv(?:e|es|ed|ing)\b', 'delve'), (r'\b[Tt]eammates?\b', 'teammate'), (r'(?<![\w-])[Tt]he board\b', 'board'),
     (r'(?<![\w-])(?:the|our) party\b', 'party'), (r'\b(?:in|last|this|since) round(?: \d+)?\b', 'round'), (r'\b[Ll]ast stand\b', None))]
 

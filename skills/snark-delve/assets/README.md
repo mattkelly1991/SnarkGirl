@@ -5,6 +5,7 @@ delve.py        sessions: new, list, resume, finish, remove, stop
 board.py        the rules: AP, turns, engage, rulings, damage, flee, slay
 cave.py         builds a starting board from mechanical facts only
 party.py        the seven classes, who suits a PR, and how big a place it is
+chests.py       old review comments: fetched as chests, resolved on the player's click
 campaign.py     a stack of PRs: the order, and what one chapter hands to the next
 heroes.py       EXP and levels, worked out from finished boards
 table.py        one server for every delve; its docstring lists the endpoints

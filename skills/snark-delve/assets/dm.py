@@ -13,6 +13,12 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py cast oracle=<model> ranger=<model> delver=<model>
     python dm.py say sg "Want a ticket?" --offer "Draft it" --offer "No thanks"
     python dm.py add-monster monsters.json
+    python dm.py chest 3                   # an old review comment, in full, and how to check it
+    python dm.py crack 3 ranger treasure --proof "..."   # treasure | spectre | scroll; a mimic is add-monster with "chest": 3
+    python dm.py second 3 oracle yes --why "..."         # somebody else agrees, or not
+    python dm.py stuck 3 ranger --why "..."              # could not tell; it stays shut
+    python dm.py want ranger tonic --why "..."   # a teammate asks for something from the pack; --for oracle
+    python dm.py look                      # everyone is back: your own turn to look, before the huddle
     python dm.py huddle                    # scatter is over; they hear each other
     python dm.py take 4 ranger refute "..."   # back | refute | build
     python dm.py propose 4 ranger "how" --why "..."   # rather test it than argue
@@ -105,13 +111,13 @@ def wake(sid, once):
 
 
 def health(p):
-    return '' if 'hp' not in p else '  DOWN' if B.down(p) else '  HP %s/%s' % (p['hp'], p['hpmax'])
+    return '' if 'hp' not in p else '  SENT HOME' if p.get('home') else '  DOWN' if B.down(p) else '  HP %s/%s' % (p['hp'], p['hpmax'])
 
 
 def who(st):
     """What each teammate needs to be launched with."""
     for p in st['party']:
-        if p['id'] != 'hand':
+        if p['id'] != 'hand' and not p.get('home'):
             print('%s (%s)  model: %s  AP %s/%s%s\n  %s\n  lens: %s\n  voice: "%s"\n' % (
                 p['n'], p['id'], p.get('model') or "SnarkGirl's own", p['ap'], p['apmax'], health(p),
                 'best at ' + party.best(p), p.get('lens', p['blurb']), p.get('intro', '')))
@@ -180,6 +186,17 @@ def show(st, sid):
         if B.unchecked(st, m):
             print('  !! [id %s] %s: its file changes again in %s. Is it fixed there? `git show %s:%s`, then `later`' % (
                 m['id'], m['name'], ', '.join('PR #%d' % n for n in B.unchecked(st, m)), 'refs/snarkdelve/stack/%d' % B.unchecked(st, m)[-1], m['file']))
+    for k, it in st['items'].items():
+        print('  [item %s] %s x%s: %s' % (k, it.get('n', k), it.get('qty', 1), it.get('use', '')))
+    for e in B.requests(st):
+        print('  .. %s asked for [item %s]%s' % (e['who'], e['req']['item'], ': `play grant %d`, or add `--text no`' % e['req']['id'] if st['auto'] else ', and the Hand has not said'))
+    for c in st['chests']:
+        if c['state'] in ('sealed', 'claimed'):
+            print('  [chest %s] %s on %s, %s: %s' % (c['id'], c['who'], B.spot(c), 'the Hand sent %s to open it' % c['sent'] if c.get('sent') else
+                  'needs a second opinion' if c['state'] == 'claimed' else 'sealed', ' '.join(c['said'][0]['text'].split())[:90]))
+    for mid, w in st['eng'].items():
+        if w != 'hand':
+            print('  !! %s is held in a fight with [id %s] %s: their next brief starts with settling it' % (w, mid, B.monster(st, mid)['name']))
     for x in st['mail']:
         print('  !! %s owes the Hand an answer to: %s' % (x['to'], x['text'][:80]))
     for m in B.unheard(st):
@@ -215,8 +232,8 @@ def do_add(st, a):
     done = []
     for m in data if isinstance(data, list) else [data]:
         B.add_monster(st, m)
-        done.append('added [id %s] %s%s' % (
-            m['id'], m['name'],
+        done.append('added [id %s] %s%s%s' % (
+            m['id'], m['name'], ' - it attacked %s for %d HP, and they are in that fight now' % (m['caught']['who'], m['caught']['hp']) if m.get('caught') else '',
             '' if m['line'] is not None else ' (no diff line matched - check `no` or `anchor`)'))
     return '\n'.join(done)
 
@@ -227,6 +244,15 @@ def do_quest(st, a):
         q['pools'] = crew.with_own(q['pools'])
     B.quest(st, q)
     return 'the notice is up.'
+
+
+def do_look(st, a):
+    B.look(st)
+    left = B.empty_handed(st)
+    if not left:
+        return 'nobody came back empty-handed from a file they read, so there is nothing for you to look at. On to `huddle`, or `hand-back`.'
+    return 'your turn to look, only here. Up to %d findings, `by` sg. Then `huddle`.\n%s' % (B.LOOKS, '\n'.join(
+        '  %s found nothing in: %s' % (p['n'], ', '.join(files)) for p, files in left))
 
 
 def do_cast(st, a):
@@ -240,7 +266,9 @@ def do_cast(st, a):
 
 def do_play(st, a):
     what = {'monster': a.monster, 'claim': a.text, 'how': a.text, 'note': a.text, 'to': a.to, 'file': a.file, 'line': a.line,
-            'item': a.item}
+            'item': a.item, 'chest': a.monster if a.kind == 'unlock' else None}
+    if a.kind == 'grant':
+        what = {'req': int(a.monster or 0), 'ok': a.text != 'no'}
     if a.file:
         r = B.find_room(st, a.file)
         what['file'] = r['f'] if r else a.file
@@ -319,6 +347,11 @@ MOVES = {
     'rest': lambda st, a: B.rest(st, a.why) and 'auto is off.',
     'quest': do_quest,
     'cast': do_cast,
+    'crack': lambda st, a: B.crack(st, a.chest, a.who, a.what, a.proof) and ('it goes to the Hand.' if a.what == 'scroll' else 'now somebody else has to agree: `second`.'),
+    'second': lambda st, a: B.second(st, a.chest, a.who, a.agrees == 'yes', a.why) and ('open.' if a.agrees == 'yes' else 'shut again.'),
+    'stuck': lambda st, a: B.stuck(st, a.chest, a.who, a.why) and 'it stays shut.',
+    'want': lambda st, a: B.ask_item(st, a.who, a.item, a.why, a.to) and 'asked. The Hand decides%s.' % (', and that is you: `play grant %d`, or `--text no`' % st['log'][-1]['req']['id'] if st['auto'] else ''),
+    'look': do_look,
     'huddle': lambda st, a: B.huddle(st) and 'they are talking.',
     'take': lambda st, a: B.take(st, a.monster, a.who, a.stance, a.text) and 'heard.',
     'say': do_say,
@@ -326,7 +359,7 @@ MOVES = {
         len(st['rooms']) - len(B.unexplored(st)), len(st['rooms'])),
     'add-monster': do_add,
     'hit': lambda st, a: B.damage(st, a.monster, a.n, a.by, a.text, a.defence) and hit_back(st, a),
-    'flee': lambda st, a: B.flee(st, a.monster, a.by, a.why) and 'fled. No kill, no reward.',
+    'flee': lambda st, a: B.flee(st, a.monster, a.by, a.why) and st['log'][-1]['text'],
     'sign': lambda st, a: B.sign(st, a.monster, a.by) and 'signed by %s.' % a.by,
     'slay': lambda st, a: B.slay(st, a.monster, a.by, blob(a.loot)) and 'slain.',
     'progress': lambda st, a: B.progress(st, a.text, a.who, 'done' if a.done else 'run') and 'noted.',
@@ -389,7 +422,16 @@ def parser():
     te.add_argument('--shot', action='append', help='a screenshot; repeat for more')
     c = sub.add_parser('cast', help='record who is playing whom')
     c.add_argument('who', nargs='+', metavar='who=model')
-    sub.add_parser('huddle', help='end the scatter; the party hears each other')
+    wt = sub.add_parser('want', help='a teammate asks for something from the pack')
+    wt.add_argument('who'); wt.add_argument('item'); wt.add_argument('--why', required=True); wt.add_argument('--for', dest='to')
+    ch = sub.add_parser('chest', help='one old comment in full'); ch.add_argument('chest')
+    ck = sub.add_parser('crack', help='a teammate checked an old comment')
+    ck.add_argument('chest'); ck.add_argument('who'); ck.add_argument('what', choices=list(B.INSIDE)); ck.add_argument('--proof', required=True)
+    se = sub.add_parser('second', help='another teammate checked it too')
+    se.add_argument('chest'); se.add_argument('who'); se.add_argument('agrees', choices=['yes', 'no']); se.add_argument('--why', required=True)
+    sk = sub.add_parser('stuck', help='they could not tell'); sk.add_argument('chest'); sk.add_argument('who'); sk.add_argument('--why', required=True)
+    sub.add_parser('look', help='end the scatter; your own look at the code')
+    sub.add_parser('huddle', help='end your look; the party hears each other, and you')
     t = sub.add_parser('take', help="answer a teammate's finding")
     t.add_argument('monster'); t.add_argument('who')
     t.add_argument('stance', choices=list(B.STANCES)); t.add_argument('text')
@@ -426,6 +468,8 @@ def main():
         if a.cmd == 'show':
             st = B.load(delve.board_path(sid))
             return exchanges(st, a.monster) if a.monster else show(st, sid)
+        if a.cmd == 'chest':
+            return print(crew.about_chest(B.need_chest(B.load(delve.board_path(sid)), a.chest)))
         if a.cmd == 'take-over':
             if keeper.ME:
                 raise B.Refused('You already have it.')
