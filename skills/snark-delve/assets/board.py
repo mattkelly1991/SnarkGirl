@@ -14,6 +14,7 @@ Every mutation bumps `version`. Clients long-poll on it.
 import contextlib, json, os, re, threading, time
 
 import party as P
+import plain
 
 LOCK = threading.RLock()
 
@@ -175,9 +176,6 @@ def need_monster(st, mid):
     return m
 
 
-BOARD_TALK = re.compile(r'\b(?:[Tt]he Hand|[Hh]uddle|SnarkGirl|(?:[Tt]he|[Tt]his) monster)\b')
-
-
 def no_numbers(st, *texts):
     """The player sees names. A bare #4 means nothing to them, and on GitHub it links to issue 4."""
     for n in NUMBER.findall(' '.join(str(t or '') for t in texts)):
@@ -188,13 +186,11 @@ def no_numbers(st, *texts):
 
 
 def for_the_author(st, *texts):
-    """`ttl`, `why` and the reason something fled are posted on the PR, and its author has never seen this board."""
+    """Everything said about a finding is posted on the PR, under the player's name, and its author has never seen this board."""
     no_numbers(st, *texts)
     text = ' '.join(str(t or '') for t in texts)
-    known = [m['name'] for m in st['monsters'] if ' ' in m['name']] + [
-        n for p in st['party'] for n in (p['n'], p['n'].replace('The ', 'the ', 1))]
-    hit = LINK.search(text) or BOARD_TALK.search(text)
-    hit = hit.group(0) if hit else next((n for n in known if n in text), None)
+    hit = LINK.search(text)
+    hit = hit.group(0) if hit else next((m['name'] for m in st['monsters'] if ' ' in m['name'] and m['name'] in text), None) or plain.hit(st, text)
     if hit:
         raise Refused('The PR author will read this, and has never seen the board. Say it without "%s".' % hit)
 
@@ -594,6 +590,7 @@ def apply(st, act):
 def play(st, kind, **what):
     """SnarkGirl takes one action in the Hand's seat. Same rules, and every trace says so."""
     n = len(st['log'])
+    for_the_author(st, what.get('claim') if kind in ('engage', 'strike') else '')      # the player's own words are never refused
     apply(st, dict(what, kind=kind, auto=True))
     for e in st['log'][n:]:
         if e['who'] == 'hand':
@@ -654,6 +651,7 @@ def propose(st, mid, who, how, why=''):
         raise Refused('%s is already being tested.' % m['name'])
     if not str(how or '').strip():
         raise Refused('Say how to test it, and what would settle it.')
+    for_the_author(st, why or how)
     m['settle'], m['moved'] = how, st['round']
     m['wants'] = [w for w in m.get('wants', []) if w != who] + [who]
     if m.get('by') != who and st['phase'] == 'huddle':
@@ -701,7 +699,7 @@ def amend(st, mid, because, **new):
         raise Refused('That is what it already says.')
     if not new and not disputed(st, m):
         raise Refused('Nobody has disputed it. Say what changes.')
-    for_the_author(st, new.get('ttl'), new.get('why'), new.get('cleared'))
+    for_the_author(st, new.get('ttl'), new.get('why'), new.get('cleared'), '' if new else because)
     m.setdefault('amended', []).append({
         'because': because, 'was': {k: m.get(k) for k in new}, 'round': st['round'], 'at': time.time(),
         'signed': bool(new and st['sign'].get(str(m['id'])))})
@@ -783,6 +781,7 @@ def tested(st, mid, verdict, how, cmd='', out='', shots=()):
         raise Refused('A test ends in one of: %s.' % ', '.join(VERDICTS))
     if not str(how or '').strip() or (verdict != 'unclear' and not (out or shots)):
         raise Refused('Say what was done, and attach what it showed: output, a screenshot, or both.')
+    for_the_author(st, how)
     st['open'] = [o for o in st['open'] if o is not asked]
     m.pop('wants', None)
     m['moved'] = st['round']
@@ -905,6 +904,7 @@ def take(st, mid, who, stance, text):
         raise Refused('%s is already off the board.' % m['name'])
     if not str(text or '').strip():
         raise Refused('Say why.')
+    for_the_author(st, text)
     m['moved'] = st['round']
     m.setdefault('takes', []).append({'who': who, 'stance': stance, 'text': text,
                                       'round': st['round']})
@@ -983,6 +983,7 @@ def damage(st, mid, n, by, text=None, defence=None):
         raise Refused('%s only takes damage from a live run the Hand ordered.' % m['name'])
     if by not in ('hand', 'sg') and down(member(st, by)):
         raise Refused('%s is down. If you checked it yourself, land it as sg.' % member(st, by)['n'])
+    for_the_author(st, defence, '' if by == 'hand' else text)
     bouts = st['bouts'].setdefault(str(m['id']), [])
     open_bout = next((b for b in bouts
                       if b.get('by') == by and b.get('defence') is None), None)

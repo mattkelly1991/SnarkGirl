@@ -342,7 +342,9 @@ python dm.py amend 5 --because "Checked the retry: it is never reached"    # dis
 
 The first version stays in the player's own file and out of the review, together with what was said about it. `show` lists every card that was argued against and not changed since, and Finish warns the player about them. Clear that list before you suggest finishing.
 
-**Write `ttl` and `why` for the PR author**, who has never seen the board: no monster names, no teammates, no "the only path on the board". The reason you give `flee` is posted too, under "Checked and cleared", so the same goes for that; if one is badly put, `amend 6 --cleared "..." --because "..."` corrects it. The board refuses the names and the most obvious game words. The rest is up to you.
+**Nothing about the game goes on GitHub.** The review is posted to somebody's repo under the player's own name, and they sign off on every word. So everything said about a finding is written for the PR author, who has never seen the board: `ttl`, `why`, takes, arguments, defences, test notes, why a finding stands, and the reason you give `flee` (posted under "Checked and cleared"; `amend 6 --cleared "..." --because "..."` corrects one that is badly put). No character or monster names, no "the card is cornered" or "settled in the huddle". A defence speaks for the code, not as the monster. Voices belong in `say`, which stays on the board.
+
+The board refuses names and obvious game words in all of those, except in what the player types. If a teammate's take is refused, take out the name or the game word and change nothing else. Real uses are fine: the Oracle driver, a UI card. `ending.py` also leaves out who said what, and cleans what older boards still have. What it cannot be sure about, Finish shows the player to judge.
 
 ### Names, never numbers
 
@@ -383,7 +385,7 @@ The player can switch **Auto** on at the top of the board to sit back and watch.
 - Whenever the turn is the Hand's, **you play it**, with `dm.py play <engage|strike|help|flee|banish|call|test|raise|item|endturn>`. Same rules, same AP. Then run the party's turn as usual, `hand-back`, and play the next one. Do not stop to ask what they want; keep listening for them with `wake` as you go.
 - **Play like someone who cares about the PR**, in this order: call what is cornered and proven, test whatever a test would settle, engage what matters, raise what nobody has looked at. Post `progress` before each move, and make one move at a time. They are watching, so give them something to watch.
 - **You now hold both sides of an argument, so be harder on it.** Before you `call` on their behalf, have a test that shows it, or a teammate's independent evidence that survived a refutation. Judgement calls (is this worth fixing? is it a nitpick?) are theirs: leave those cornered and say so.
-- Everything you do is marked as auto, and a signature reads **The Hand (on auto)** in the review. Never describe it as something the player decided.
+- Everything you do is marked as auto on the board, and Finish points out what was signed on auto, so the player can look at it before posting. Neither the review nor the saved file mentions it. Never describe it as something the player decided.
 - **Never on auto:** finishing, posting, filing, running a command, answering your own `--offer`, or a test that touches a shared or live system. Those wait for a real click.
 - **Auto is their switch, not yours.** It stays on, round after round, until they turn it off or the delve is over: the last stand, or every room entered and nothing left to fight (what is cornered or waiting for a parked test does not count). `show` tells you when that is. Never stop because you think you are done, because a judgement call is waiting, or to check in: leave the judgement calls cornered, end the turn, and play on.
 - **When it is over, `dm.py rest "..."`** gives the seat back. The board refuses it any earlier. Say what you did and what you left for them.
@@ -425,7 +427,7 @@ Everything she names is a **clickable, hoverable reference**: monsters coloured 
 A single local page, CRPG-shaped: **portrait rail → code viewport → quest log**, with the DM's strip underneath.
 
 - **There is no action bar. Every action lives on the thing it acts on.** Engage, press, ask for help, flee, banish and call are on the monster's card; Use is on the item; raise is the `+` on the line; Run is above the code; End turn and Finish sit beside your AP. A menu that sent you to a second menu was the first design, and it was cut.
-- **When it is not your turn, the board says so everywhere.** Every spending button greys out with the reason on hover, the gutter `+` goes away, End turn reads "Not your turn", and the strip becomes a lane for each teammate, showing what each teammate is doing. Reading, asking and steering stay live. The pill at the top right says when SnarkGirl is thinking, and when nobody is listening at all. Too little AP greys a button the same way.
+- **When it is not your turn, the board says so everywhere.** Every spending button greys out with the reason on hover, the gutter `+` goes away, End turn reads "Not your turn", and the strip becomes a lane for each teammate, showing what each teammate is doing. Reading, asking and steering stay live. The dot at the bottom right says, on hover, when SnarkGirl is thinking, and when nobody is listening at all. Too little AP greys a button the same way.
 
 - **The diff is the map.** Rooms are files; the code is centre stage with wrap on by default.
 - **Findings render inline under the line they are about**, like review comments — severity badge, who found it, what each teammate said about it in the huddle, and the full combat log.
@@ -533,7 +535,7 @@ What goes in the review:
 - **Fled** → listed as checked and cleared, unless the user unticks it. *"We looked and it's fine"* is worth as much to an author as a defect.
 - **Banished** → never posted. It is only in the user's own file.
 - A finding on a changed line becomes an inline comment there. Anything else goes in the body.
-- Files nobody entered are named as **unexplored**. A room counts as entered when a teammate read it (`dm.py read`, or `say --room`), the player raised something on it, or it holds a monster.
+- Files nobody entered are named as **not reviewed**. A room counts as entered when a teammate read it (`dm.py read`, or `say --room`), the player raised something on it, or it holds a monster.
 
 **Finish is the only way to post a review.** If its text is wrong, fix the cards with `amend`. Never write a second review or offer your own post button for one: the player ends up with two ways to finish and no idea which is right.
 

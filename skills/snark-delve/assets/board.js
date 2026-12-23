@@ -89,15 +89,18 @@ function presence() {
   if (!quiet) quietSince = 0; else if (!quietSince) quietSince = Date.now();
   const off = quiet && Date.now() - quietSince > 30000, away = off && S.quiet > 300 && !(S.call&&(S.call.on||S.call.auto));
   if (S.stage === 'tavern') return;
-  conn.textContent = S.status !== 'open' ? '🏁 finished' : away ? '🕯️ SnarkGirl is away' : off ? '🕯️ SnarkGirl is thinking' : '● table live';
-  conn.className = 'pill ' + (away ? 'off' : 'wt');
-  conn.title = away ? `Nobody is listening. Tell her: "resume the delve for #${S.pr.number}"` : ''; }
+  live(away ? 'off' : off && S.status === 'open' ? 'busy' : '',
+    S.status !== 'open' ? 'This delve is finished' : away ? 'SnarkGirl is away' : off ? 'SnarkGirl is thinking' : 'Table live',
+    away ? `Tell her: "resume the delve for #${S.pr.number}"` : `Worktree at ${S.pr.sha}`); }
+/* One dot in the corner. It only speaks up by itself when something is wrong. */
+function live(cls, what, more){ conn.className = 'live ' + cls; const t = [what, more].filter(Boolean).join(String.fromCharCode(10));
+  if (connt.textContent !== t) connt.textContent = t; }
 function netOk() {
   presence();
   const n = document.getElementById('net'); n.className = 'netbar'; n.innerHTML = ''; }
 function netBad(msg) { const n = document.getElementById('net'); if (n) {
     n.className = 'netbar bad'; n.innerHTML = '⛔ <b>' + esc(msg) + '</b>'; }
-  conn.textContent = '○ server down'; conn.className = 'pill off'; }
+  live('off', 'The table server is down'); }
 function refuse(msg) { const n = document.getElementById('net');
   if (n) { n.className = 'netbar bad'; n.innerHTML = '🚫 <b>' + esc(msg) + '</b>';
            clearTimeout(refuse._t); refuse._t = setTimeout(() => { n.className='netbar'; n.innerHTML=''; }, 6000); }
@@ -197,7 +200,7 @@ function rooms(){
 function go(f,fid){ if(!f) return; cur=f;
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.f===f));
   const F=(S.files||{})[f], R=(S.rooms||[]).find(r=>r.f===f)||{adds:0,dels:0,n:0};
-  vp.textContent=f; vs.textContent=F?`+${R.adds} / -${R.dels}  ·  ${R.n} monster${R.n===1?'':'s'}`:'not part of this diff';
+  vp.textContent=vp.title=f; vs.textContent=F?`+${R.adds} / -${R.dels}  ·  ${R.n} monster${R.n===1?'':'s'}`:'not part of this diff';
   if(shown!==f){ shown=f; pi=-1; dragA=dragB=null;
     code.innerHTML='<div id="Ttop"></div>'+(F?F.lines.map((L,i)=>`<div class="lw"><div class="ln ${L.t}" id="L${i}" data-i="${i}">
     <span class="g"></span><span class="n"><span class="plus" onclick="event.stopPropagation();compose(${i},${i})" title="raise an issue on this line">+</span>${L.n}</span>
@@ -435,7 +438,7 @@ function tally(id){ const p=P()[id], g=S.ending.xp[id];
    <button class="cl" onclick="closeSheet()">close</button>`;
   ov.classList.add('on'); }
 /* ---- the campaign this delve is part of */
-const trail = () => { const t=S.trail; return !t ? '' : `<div class="trail">${t.parts.map((p,i)=>{
+const trail = () => { const t=S.trail; return !t ? '' : t.parts.length>8 ? ` <span class="trail">${S.campaign.n} of ${t.parts.length}</span>` : `<div class="trail">${t.parts.map((p,i)=>{
     const tip=`${p.finale?'The finale':'#'+p.number} ${p.title}`, on=p.link===location.pathname, l=p.finale?'🐲':i+1;
     return (i?'<i></i>':'')+(p.link&&!on?`<a class="${p.state}" href="${esc(p.link)}" title="${esc(tip)}">${l}</a>`:`<span class="${on?'here':p.state}" title="${esc(tip)}">${l}</span>`); }).join('')}</div>`; };
 function onward(){ const t=S.trail; if(!t) return '';
@@ -507,7 +510,7 @@ function toggleAuto(){ if(auto()){ act('auto',{on:false}); return; }
   document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:#2b2440;border-color:#6b5a9e">🤖</div>
     <div><div class="nm">Auto</div><div class="tg3">sit back and watch</div></div></div>
-   <div class="bl" style="margin-top:12px"><b>SnarkGirl plays your turns.</b> She picks fights, argues, tests things for real and signs, using your AP and your items. Everything she does in your seat is marked 🤖, and anything she signs says so in the review.</div>
+   <div class="bl" style="margin-top:12px"><b>SnarkGirl plays your turns.</b> She picks fights, argues, tests things for real and signs, using your AP and your items. Everything she does in your seat is marked 🤖, and Finish shows you what she signed before you post.</div>
    <div class="bl" style="margin-top:9px"><b>She will not</b> finish the delve, post a review, file anything, or touch a shared or live system. Tests run the PR author’s code on this machine, in a throwaway copy.</div>
    <div class="bl" style="margin-top:9px;color:var(--dim)">It stays on until you turn it off, or until the delve is over: the last stand, or nothing left to fight.</div>
    <div style="display:flex;gap:7px;margin-top:14px">
@@ -665,8 +668,11 @@ function drawDoubts(){ const d=FIN.x.disputed||{};
   Object.keys(d).forEach(id=>{ const el=document.getElementById('dbt'+id); if(el) el.innerHTML='⚠️ '+esc(d[id].join(' · ')); });
   Object.entries(FIN.x.unchecked||{}).forEach(([id,ns])=>{ const el=document.getElementById('dbt'+id); if(el&&!d[id]) el.innerHTML=`⏭️ Its file changes again in ${ns.map(n=>'#'+n).join(', ')}. Nobody has checked whether that fixes it.`; });
   const on=Object.keys(d).filter(id=>FIN.picks.has(+id));
-  fdbt.innerHTML=on.length?`<div class="dbar"><span>⚠️ ${on.length===1?'One ticked finding was':on.length+' ticked findings were'} argued against, and the card has not changed since. Posting would repeat the first version.</span>
-    <button class="cl" onclick="askDoubts()">🕯️ Have SnarkGirl check</button></div>`:''; }
+  const lo=FIN.x.leftovers||[];
+  fdbt.innerHTML=(lo.length?`<div class="dbar"><span>🎭 ${lo.length===1?'One place':lo.length+' places'} in the review might still sound like the game. Have a look before you post:
+      ${lo.slice(0,4).map(t=>`<br><i>${esc(t)}</i>`).join('')}${lo.length>4?`<br>and ${lo.length-4} more`:''}</span></div>`:'')
+    +(on.length?`<div class="dbar"><span>⚠️ ${on.length===1?'One ticked finding was':on.length+' ticked findings were'} argued against, and the card has not changed since. Posting would repeat the first version.</span>
+    <button class="cl" onclick="askDoubts()">🕯️ Have SnarkGirl check</button></div>`:''); }
 function askDoubts(){ const n=Object.keys(FIN.x.disputed).filter(id=>FIN.picks.has(+id)).map(id=>mon(id).name);
   closeSheet(); act('say',{to:['sg'],text:'Before I finish, check that the cards still say what we found: '+n.join(', ')+'. Tell me when they are right.'}); }
 function drawPreview(){ if(!FIN.x) return; const r=FIN.x.review, box=t=>`<pre>${esc(t)}</pre>`;
@@ -841,7 +847,6 @@ function renderAll(){
   if(tavern()) return;
   document.title=`#${S.pr.number} · The Delve`;
   hp.textContent=`#${S.pr.number} ${S.pr.title} · ${S.pr.author} · +${S.pr.adds}/-${S.pr.dels}`;
-  const wt=document.getElementById('wt'); if(wt&&S.pr.sha) wt.textContent='worktree @'+S.pr.sha;
   replayb.hidden=!(S.log||[]).some(e=>e.beat==='kill');
   rail(); rooms();
   if(cur) go(cur); board(); renderBag(); dlgR(); renderDM();

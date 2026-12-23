@@ -137,9 +137,12 @@ def hearts(p):
             'settles it instead of three that do not. Being hurt never changes what is true') % (p['hp'], p['hpmax'])
 
 
+PLAIN = '''WRITTEN FOR GITHUB: findings, takes, arguments, defences and test notes are posted on the PR under the player's own name. Say what the code does, in plain words. No character or monster names, and no game words such as card, board, cornered, huddle or monster. Your voice belongs in "say", which stays at the table.'''
+
+
 def brief(st, p, text, again):
-    text = 'You have %d minutes. When they are up you are stopped, so report in time.\n\n%s' % (
-        allowance(p) // 60, text)
+    text = 'You have %d minutes. When they are up you are stopped, so report in time.\n%s\n\n%s' % (
+        allowance(p) // 60, PLAIN, text)
     asked = [x['text'] for x in st['mail'] if x['to'] == p['id']]
     if asked:
         text += '\n\nTHE PLAYER ASKED YOU, BY NAME. Answer it in "say", first:\n' + '\n'.join('- ' + t for t in asked)

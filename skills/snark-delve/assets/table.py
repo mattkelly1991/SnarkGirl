@@ -230,10 +230,11 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self._json({'ok': True, 'board': self._board(sid, B.load(file))})
             if path == 'preview':
                 st = B.load(file)
+                review = ending.review(st, msg.get('picks'), msg.get('note', ''), msg.get('event') or 'COMMENT')
                 return self._json({
                     'md': ending.report(st, msg.get('note', '')),
-                    'review': ending.review(st, msg.get('picks'), msg.get('note', ''),
-                                            msg.get('event') or 'COMMENT'),
+                    'review': review,
+                    'leftovers': ending.leftovers(st, review),
                     'picks': ending.default_picks(st),
                     'disputed': ending.disputed(st),
                     'unchecked': {m['id']: B.unchecked(st, m) for m in st['monsters'] if B.unchecked(st, m)}})

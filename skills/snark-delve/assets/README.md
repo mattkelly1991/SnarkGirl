@@ -13,6 +13,7 @@ crew.py         sends teammates out with a fixed read-only pass
 jobs.py         tests, teammates and a called-back SnarkGirl, run so no terminal owns them
 lab.py          a throwaway copy to test in, and what this machine can test with
 keeper.py       calls SnarkGirl back when nobody is at the table
+plain.py        keeps characters and game words out of the posted review
 ending.py       the board as a markdown file, and as a GitHub review
 lobby.html      every delve, open or remove
 board.html/js   one delve. renders; owns nothing but the sound toggle

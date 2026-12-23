@@ -19,6 +19,7 @@ import jobs
 import lab
 import keeper
 import party as P
+import plain
 
 F = 'src/Foo.cs'
 
@@ -303,7 +304,9 @@ class Auto(unittest.TestCase):
         B.sign(st, 1, 'oracle')
         B.sign(st, 1, 'sg')
         B.slay(st, 1, 'sg')
-        self.assertIn('The Hand (on auto)', ending.report(st))
+        self.assertIn('Signed by The Hand, ', ending.report(st))
+        self.assertNotIn('on auto', ending.report(st))
+        self.refused('Say it without', B.play, st, 'engage', monster=1, claim='as the Ranger said')
 
     def test_only_the_hand_or_the_end_turns_it_off(self):
         st = table(hp=3)
@@ -852,7 +855,9 @@ class Amend(unittest.TestCase):
         B.add_monster(st, monster(name='Premature Decanter', ttl='the upload returns 500'))
         do(st, 'endturn')
         B.huddle(st)
-        B.take(st, 1, 'ranger', 'refute', 'a retry fixes it, unlike Premature Decanter or #2, see PR #2')
+        B.take(st, 1, 'ranger', 'refute', 'x')
+        # saved before takes were checked on the way in
+        st['monsters'][0]['takes'][0]['text'] = 'a retry fixes it, unlike Premature Decanter or #2, see PR #2'
         B.damage(st, 1, 2, 'delver', 'it always fails', 'hm')
         return st
 
@@ -1212,6 +1217,89 @@ class Heroes(Home):
         o, r, h = (B.member(st, w) for w in ('oracle', 'ranger', 'hand'))
         self.assertEqual(((o['hp'], o['rank']), r['hp'], h['hp'], st['items']['flask']['hp']), ((7, 'Veteran'), 7, 9, 2))
         self.assertEqual((o['ap'], o['apmax'], r['apmax']), (5, 5, 5))
+
+
+class Plain(unittest.TestCase):
+    """Reviews are posted under the player's own name. The game stays home."""
+    refused = Rules.refused
+    GAME = r"(?i)delver|ranger|oracle|warden|alchemist|trickster|\bbard|snark|the hand\b|delve|monster|cornered|huddle|scatter|slain|\bcards?\b|the board|the party|teammate|on auto|unexplored|entered"
+
+    def table(self, *lines, **mon):
+        st = table(**mon)
+        st['party'] = P.assemble([(c['id'], None) for c in P.CLASSES])
+        st['files'][F]['lines'] += [{'t': 'add', 'n': 20 + i, 'c': c} for i, c in enumerate(lines)]
+        return st
+
+    def test_nobody_and_nothing_from_the_game_gets_through(self):
+        """An old board: all of this was saved before anything was checked."""
+        st = self.table()
+        B.add_monster(st, monster(name='The Cut Tripwire', no=99))
+        st['monsters'][1].update(ttl='SnarkGirl saw it leak', why='The Hand asked why. It is cornered.')
+        B.add_monster(st, monster(name='The Mirage', ttl='it is fine'))
+        for m in st['monsters'][:2]:
+            m.update(st='slain', hp=0)
+            for c in P.CLASSES + [{'id': 'hand', 'n': 'The Hand'}, {'id': 'sg', 'n': 'SnarkGirl'}]:
+                n, short = c['n'], c['n'].replace('The ', '')
+                said = ['%s found the sharpest loss, and I checked it' % (n if c['id'] == 'hand' else short), 'Independently derived before seeing the card, as %s said.' % n,
+                        "The card's claim holds after the huddle. Verified by %s." % n, "%s's huddle take on The Cut Tripwire was right." % n]
+                m.setdefault('takes', []).extend({'who': c['id'], 'stance': x, 'text': t, 'round': 1} for x, t in zip(ending.STANCE, said))
+                m.setdefault('tests', []).append({'verdict': 'real', 'how': '%s ran it and the monster is real' % n, 'at': 1})
+                st['bouts'].setdefault(str(m['id']), []).append(
+                    {'by': c['id'], 'claim': 'The party agreed with %s in the scatter.' % n, 'defence': 'The claim stands; the card is cornered.', 'dmg': 1})
+        st['monsters'][2].update(st='fled', cleared="Read after the Trickster's huddle take. Take it off the board.")
+        r = ending.review(st)
+        posted = '\n'.join([r['body']] + [c['body'] for c in r['comments']])
+        self.assertNotRegex(posted, self.GAME)
+        for want in ('- Agrees: This review found the sharpest loss, and I checked it', '- Disagrees: Independently derived before seeing the finding, as this review said.',
+                     '- **In its defence:** The claim stands; there is no defence left.', 'The claim holds after the second look.', '- Asked for a test: ', '- **Tested** (reproduced) This review ran it',
+                     '1 of 2 files reviewed.', '**Not reviewed:**', 'AI-assisted review at `abc123456`.'):
+            self.assertIn(want, posted)
+        md = ending.report(st)
+        for want in ('**The Warden** (agrees): Warden found', '**The Hand:** The party agreed', 'the card is cornered', 'files entered', 'Unexplored'):
+            self.assertIn(want, md, 'the local file keeps it all')
+
+    def test_real_things_keep_their_names(self):
+        st = self.table()
+        for t in ('It breaks on Oracle, but not on Postgres.', 'the Oracle driver returns null', 'The Oracle optimizer is slow, and the scatter plot is empty', 'Oracle 19c and the Oracle database', 'uses Apache Ranger policies',
+                  '`The Warden found it` and Oracle.ManagedDataAccess', 'https://x.io/Trickster/found', 'src/Ranger.cs and Warden::Manager', 'a third party found it',
+                  'even by hand, on the other hand', 'a credit card number', 'the round trip takes 3 ms', 'the dashboard found nothing', 'rounded-corner icons'):
+            self.assertEqual(plain.clean(st, t), t)
+            B.for_the_author(st, t)
+
+    def test_a_word_the_pr_uses_gets_the_benefit_of_the_doubt(self):
+        ui = self.table('<Card title="x" />', 'using Oracle.Client;', 'class Board {}')
+        for t in ('This leaves the card open.', 'the card says Expired', 'Nothing is left on the board.', 'Oracle found no rows', 'Closing the card loses it.'):
+            self.assertEqual(plain.clean(ui, t), t)
+        self.assertEqual(plain.clean(ui, "The card's claim holds; the card is cornered."), 'The claim holds; there is no defence left.')
+        self.assertEqual(plain.clean(ui, 'The Oracle found it, and Oracle was right.'), 'This review found it, and this review was right.')
+        self.assertEqual(plain.clean(self.table(), 'The Warden and the Ranger agree. Closes both cards.'), 'This review agree. Closes both findings.')
+
+    def test_it_is_refused_on_the_way_in(self):
+        st = self.table(hp=9)
+        do(st, 'test', monster=1)
+        B.huddle(st)
+        bad = 'Trickster found it'
+        for fn in (lambda: B.take(st, 1, 'ranger', 'back', bad), lambda: B.damage(st, 1, 1, 'ranger', bad),
+                   lambda: B.damage(st, 1, 1, 'ranger', 'x', 'the card is cornered'), lambda: B.tested(st, 1, 'real', bad, out='x')):
+            before = json.dumps(st)
+            self.refused('Say it without', fn)
+            self.assertEqual(json.dumps(st), before)
+        B.take(st, 1, 'ranger', 'refute', 'the Oracle driver never returns null')
+        self.refused('Say it without', B.amend, st, 1, 'the Warden checked')
+        B.tested(st, 1, 'unclear', 'no setup')
+        self.refused('Say it without', B.propose, st, 1, 'ranger', 'run it', 'as the Bard said')
+        st['turn'] = 'hand'
+        do(st, 'engage', claim='Ranger, is the card right?', monster=1)      # the player says what they like
+
+    def test_what_nobody_can_be_sure_about_is_shown_to_the_player(self):
+        st = self.table()
+        st['monsters'][0].update(st='slain', hp=0, takes=[{'who': 'bard', 'stance': 'back', 'text': 'It breaks on Oracle, and expires the card. Costs 3 HP.', 'round': 1}],
+                                 ev='SnarkGirl checked this')
+        got = ending.leftovers(st, ending.review(st))
+        for want in ('on Oracle', 'the card', '3 HP', 'SnarkGirl'):
+            self.assertTrue(any(want in g for g in got), (want, got))
+        st['monsters'][0].update(takes=[], ev='var x = 1;')
+        self.assertEqual(ending.leftovers(st, ending.review(st)), [], 'a clean review has nothing to show')
 
 
 class Ending(Home):

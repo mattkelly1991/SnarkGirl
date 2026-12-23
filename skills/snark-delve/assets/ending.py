@@ -12,6 +12,7 @@ import json, os, re, subprocess, time
 
 import board as B
 import delve
+import plain
 
 SEV = {'high': 'CRITICAL', 'med': 'MAJOR', 'low': 'MINOR'}
 EVENTS = ('COMMENT', 'REQUEST_CHANGES', 'APPROVE')
@@ -28,7 +29,10 @@ def prose(t):
 
 
 def outside(st, t, this=None):
-    """prose() for the PR author, who has never seen the board: a monster is called by what is wrong, not by its name."""
+    """prose() for the PR author, who has never seen the board: a monster is called by what is wrong, and the game stays out.
+
+    Boards from before arguments were checked on the way in still have it in them. See plain.py.
+    """
     def call(m):
         return 'this finding' if m is this else '\u201c%s\u201d' % m['ttl']
 
@@ -44,7 +48,7 @@ def outside(st, t, this=None):
     for m in sorted(st['monsters'], key=lambda m: -len(m['name'])):
         if ' ' in m['name']:                # a one-word name could be any word
             t = t.replace(m['name'], call(m))
-    return prose(t)
+    return prose(plain.clean(st, t))
 
 
 def names(st):
@@ -71,14 +75,19 @@ def reworded(a):
 def argument(st, m, public=False):
     """Who said what about it, in order.
 
-    The public one leaves out the commands (lab scripts are only on this machine)
-    and whatever was said about wording that has since been corrected.
+    The public one leaves out who said it, the commands (lab scripts are only on
+    this machine) and whatever was said about wording that has since been corrected.
     """
     who, L = names(st), []
+
+    def line(w, text, stance=None):
+        if public:
+            return '- %s%s' % (stance[:1].upper() + stance[1:] + ': ' if stance else '', text)
+        return '- **%s%s** %s' % (who.get(w, w), '' if stance else ':', '(%s): %s' % (stance, text) if stance else text)
     say = (lambda t: outside(st, t, m)) if public else prose
     for t in m.get('takes', []):
         if not (public and t.get('old')):
-            L.append('- **%s** (%s): %s' % (who.get(t['who'], t['who']), STANCE[t['stance']], say(t['text'])))
+            L.append(line(t['who'], say(t['text']), STANCE[t['stance']]))
     for b in st['bouts'].get(str(m['id']), []):
         if public and b.get('old'):
             continue
@@ -87,7 +96,7 @@ def argument(st, m, public=False):
                 L.append('- **%s, withdrawn:** %s (%s)' % (who.get(b['by'], b['by']), prose(b['claim']), prose(b['withdrawn'])))
             continue
         if b.get('claim'):
-            L.append('- **%s:** %s' % (who.get(b['by'], b['by']), say(b['claim'])))
+            L.append(line(b['by'], say(b['claim'])))
         if b.get('defence'):
             L.append('- **In its defence:** %s' % say(b['defence']))
     for t in m.get('tests', []):
@@ -118,11 +127,11 @@ def cleared(ms, say=prose):
             for m in ms]
 
 
-def coverage(st):
+def coverage(st, public=False):
     dark = B.unexplored(st)
-    L = ['## Coverage', '', '%d of %d files entered.' % (len(st['rooms']) - len(dark), len(st['rooms'])), '']
+    L = ['## Coverage', '', '%d of %d files %s.' % (len(st['rooms']) - len(dark), len(st['rooms']), 'reviewed' if public else 'entered'), '']
     if dark:
-        L += ['**Unexplored:**', ''] + ['- `%s`' % f for f in dark] + ['']
+        L += ['**%s:**' % ('Not reviewed' if public else 'Unexplored'), ''] + ['- `%s`' % f for f in dark] + ['']
     return L
 
 
@@ -138,7 +147,7 @@ def report(st, note=''):
                                   else 'Still there at the top of the stack', prose(m['later']['why']))]
         if m['st'] == 'slain':
             L += ['', 'Signed by %s.' % ', '.join(
-                who.get(w, w) + (' (on auto)' if v == 'auto' else '') for w, v in st['sign'].get(str(m['id']), {}).items())
+                who.get(w, w) for w in st['sign'].get(str(m['id']), {}))
                 + (' The wording changed after that.' if any(a['signed'] for a in m.get('amended', [])) else '')]
         return L + ['']
 
@@ -233,9 +242,21 @@ def review(st, picks=None, note='', event='COMMENT'):
     fine = [m for m in g['fled'] if m['id'] in picks]
     if fine:
         body += ['## Checked and cleared', ''] + cleared(fine, lambda t: outside(st, t)) + ['']
-    body += coverage(st) + ['Reviewed at `%s` in The Delve, with SnarkGirl.' % st['pr'].get('sha')]
+    body += coverage(st, public=True) + ['AI-assisted review at `%s`.' % st['pr'].get('sha')]
     return {'commit_id': st['pr'].get('head'), 'event': event,
             'body': '\n'.join(body), 'comments': comments}
+
+
+def leftovers(st, r):
+    """What in a review might still be the game. The player reads these before posting; nobody else can tell."""
+    text = '\n'.join([r['body']] + [c['body'] for c in r['comments']])
+    out = []
+    for i, part in enumerate(re.split(r'^(`{3,}\n.*?\n`{3,})$', text, flags=re.M | re.S)):
+        if i % 2:                          # quoted evidence is never rewritten, so say so when it is clearly the game
+            out += [plain.hit(st, part.strip('`'))] if plain.hit(st, part.strip('`')) else []
+        else:
+            out += plain.doubts(st, part)
+    return list(dict.fromkeys(out))
 
 
 def send(pr, payload):

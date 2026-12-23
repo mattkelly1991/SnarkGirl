@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.28.1] - 2026-12-22
+
+### Changed
+
+- **Nothing about the game is posted to GitHub any more.** Reviews from The Delve
+  no longer say which character said what, and names and game words are taken out
+  of the text, including on boards already under way. The board and your saved
+  markdown file keep the characters.
+- Takes, arguments, defences and test notes are written for the PR author, and
+  the board refuses names and game words in them. Real uses, like the Oracle
+  driver or a UI card, are left alone.
+- Finish shows you any place that might still sound like the game.
+- Posted reviews end with "AI-assisted review at `<sha>`", and list files as
+  reviewed or not reviewed.
+- The top bar is shorter. Whether the table is live, and which commit you are
+  on, is now a dot at the bottom right: hover for details. It speaks up by itself
+  only when SnarkGirl is away or the server is down.
+- Signatures in the saved file no longer say "(on auto)". Finish still shows it.
+
 ## [1.28.0] - 2026-12-22
 
 ### Added
