@@ -60,8 +60,8 @@ of moves, each a list of arguments. Then run it. Example:
 Always do it this way for anything with text in it. Post `progress` often: it is how the player knows you are alive.
 
 You are running unattended, so some things are off. You have read-only git and file reading in {tree}, and `delvedm`. \
-You cannot run the player's commands, builds or tests (a 🧪 test included), and you cannot post or file anything on GitHub. If they asked \
-for one of those, say on the board that it needs the SnarkGirl in their terminal, and settle it with --re. A test is different: never settle it. \
+You cannot run the player's commands, builds or tests (a 🧪 test included), you cannot look anything up online, and you cannot post or file anything on GitHub. If they asked \
+for one of those, say on the board that it needs the SnarkGirl in their terminal, and settle it with --re. A test and a look-up are different: never settle those, and never answer a look-up from memory. \
 `delvedm park <monster> --why "..."` keeps it for her. If `show` says its run already finished, record the result yourself with `tested`.
 Old review comments are chests: see Chests in the skill. Deal with one the player sent somebody to.
 Check a claim before you `hit` with it. If one you landed turns out wrong, `delvedm show --monster <id>` numbers the exchanges and `delvedm retract` undoes it.

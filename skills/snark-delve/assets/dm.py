@@ -26,12 +26,14 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py hit 4 2 --by delver --say "..." --defence "..."
     python dm.py flee 4 --by delver --why "..."
     python dm.py tested 4 real --how "..." --cmd "..." --out log.txt --shot after.png
+    python dm.py looked 4 backs --what "..." --src https://... --quote "..."   # backs | against | silent; --for ranger if they asked
     python dm.py sign 4 --by sg
     python dm.py slay 4 --by delver --loot loot.json
     python dm.py progress "reading the worktree" --who delver
     python dm.py progress "back with 2 findings" --who delver --done
     python dm.py do moves.json             # [["say", "sg", "..."], ["hand-back"]]
-    python dm.py play engage 4 --text "..."  # only while the Hand has Auto on
+    python dm.py play weigh 4 --text "..."   # only while the Hand has Auto on
+    python dm.py advise 4 keep --why "..."   # what Finish shows next to it: keep | skip | yours. c3 for a false positive
     python dm.py rest "..."                 # the delve is over: hand the seat back
     python dm.py hand-back
     python dm.py show                      # --monster 4 numbers its exchanges
@@ -170,7 +172,7 @@ def show(st, sid):
     for m in st['monsters']:
         mark = ('[dead]' if m['st'] == 'slain' else '[fled]' if m['st'] == 'fled'
                 else '[banished]' if B.banished(st, m) else '[CORNERED]' if B.cornered(m) else '')
-        eng = ' <ENGAGED>' if st['eng'].get(str(m['id'])) else ''
+        eng = ' <FIGHTING %s>' % st['eng'][str(m['id'])] if st['eng'].get(str(m['id']), 'hand') != 'hand' else ''
         sgn = st['sign'].get(str(m['id']), {})
         print('  [id %s] %-30s %s/%s %s%s%s' % (
             m['id'], m['name'][:30], m['hp'], m['max'], mark, eng,
@@ -179,7 +181,7 @@ def show(st, sid):
         print('  !! #%d %s is waiting on you: %s' % (o['id'], o['kind'], o['text'][:80]))
     for o in st['open']:
         if o.get('parked'):
-            print('  !! the test of [id %s] is parked: %s' % (o['monster'], o['parked'][:100]))
+            print('  !! %s [id %s] is parked: %s' % ('the test of' if o['kind'] == 'test' else 'looking up', o['monster'], o['parked'][:100]))
     for r in jobs.busy(sid):
         print('  .. %s' % jobs.describe(r))
     for r in jobs.unposted(st, sid):
@@ -211,6 +213,8 @@ def show(st, sid):
             print('  !! [id %s] %s was argued against, and its card has not changed since. `amend` it: %s' % (m['id'], m['name'], d[:200]))
     for m in B.unanswered(st):
         print('  !! %s owes the Hand an answer' % m['name'])
+    if B.unadvised(st):
+        print('  .. Finish has no word from you yet on: %s. `advise`' % ', '.join('[id %s]' % m['id'] for m in B.unadvised(st)))
 
 
 # ---------------------------------------------------------------- moves
@@ -330,7 +334,7 @@ def guard(sid, a):
 
 
 # Seconds the board needs to show a move before the next one lands on top of it.
-BEAT = {'slay': 4, 'flee': 3, 'tested': 3, 'second': 2, 'add-monster': 1.5, 'hit': 1.5, 'say': 1.2, 'take': 1.2, 'propose': 1.2}
+BEAT = {'slay': 4, 'flee': 3, 'tested': 3, 'second': 2, 'looked': 2, 'add-monster': 1.5, 'hit': 1.5, 'say': 1.2, 'take': 1.2, 'propose': 1.2}
 PACE = float(os.environ.get('DELVE_PACE', '60'))       # the most a whole `do` may spend on that; 0 for none
 
 
@@ -360,6 +364,8 @@ MOVES = {
     'amend': lambda st, a: B.amend(st, a.monster, a.because, ttl=a.ttl, why=a.why, ev=a.ev, sev=a.sev, cleared=a.cleared) and 'on the card.',
     'later': lambda st, a: B.later(st, a.monster, a.verdict, a.why, a.pr) and 'noted.',
     'tested': do_tested,
+    'advise': lambda st, a: B.advise(st, a.monster, a.v, a.why) and 'Finish shows it.',
+    'looked': lambda st, a: B.looked(st, a.monster, a.verdict, a.what, a.src, a.quote, a.who) and 'on the card. Now say what it does to the finding: `hit`, `flee` or `amend`, if anything.',
     'howto': do_howto,
     'propose': do_propose,
     'play': do_play,
@@ -441,6 +447,13 @@ def parser():
     te.add_argument('--cmd', dest='cmdline', help='the command, so anyone can run it again')
     te.add_argument('--out', help='its output: text, or a file holding it')
     te.add_argument('--shot', action='append', help='a screenshot; repeat for more')
+    ad = sub.add_parser('advise', help='what you would put in the review, shown to the player in Finish')
+    ad.add_argument('monster', help='or c3 for the false positive in chest 3'); ad.add_argument('v', choices=['keep', 'skip', 'yours']); ad.add_argument('--why', default='')
+    lo = sub.add_parser('looked', help='what the documentation says about it')
+    lo.add_argument('monster'); lo.add_argument('verdict', choices=list(B.DOCS))
+    lo.add_argument('--what', required=True, help='what it says and what that means here, in plain words, for which version')
+    lo.add_argument('--src', help='the page, or a file in the repo'); lo.add_argument('--quote', help='the sentence that says so, word for word')
+    lo.add_argument('--for', dest='who', help='the teammate who wanted to know')
     c = sub.add_parser('cast', help='record who is playing whom')
     c.add_argument('who', nargs='+', metavar='who=model')
     wt = sub.add_parser('want', help='a teammate asks for something from the pack')

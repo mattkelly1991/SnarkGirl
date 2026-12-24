@@ -6,7 +6,7 @@ and it pays for being right rather than for being loud:
 
   a kill, for whoever found it and whoever landed evidence that stood
   a refutation of something that then fled
-  a test somebody called for, when it settled the matter
+  a test somebody called for, when it settled the matter, or having it looked up
   clearing your own finding
   being attacked by something that was never real
   opening an old review comment, and most of all showing that the reviewer was wrong
@@ -90,6 +90,9 @@ def earned(st):
                 pay(who, SETTLED, 'called for the test that settled %s' % name)
             if mid in ordered:
                 pay('hand', SETTLED, 'had %s tested' % name)
+        if m['st'] in ('slain', 'fled'):
+            for who in dict.fromkeys(d['by'] for d in m.get('looks', []) if d['verdict'] != 'silent'):
+                pay(who, ASSIST, 'had %s looked up' % name)
     for c in st.get('chests', []):
         if c.get('carried'):               # paid for on the last visit
             continue

@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.31.0] - 2026-12-23
+
+### Changed
+
+- **No more picking a fight in The Delve.** Engage, press, ask for help and flee are
+  gone. On any monster, you can now **add your 2 cents** (1 AP, no HP, and your turn
+  goes on), **test it**, **look it up**, or banish it. SnarkGirl answers what you say,
+  for it or against it, on cornered ones too.
+- On Auto, SnarkGirl can banish anything that is not worth your time. She has to say
+  why, and what she banished is marked.
+
+### Added
+
+- **SnarkGirl marks what she would keep.** Finish shows "Definitely keep" or "Leave it
+  out" next to a finding when she is sure, and why. Nothing is ticked for you, unless
+  you press "Tick it her way".
+- **📖 Look it up.** SnarkGirl finds the official docs for the version the repo uses
+  and puts the page and the sentence on the card, and in the review. Teammates can
+  ask for it too, and are told that what they remember is not a source.
+
 ## [1.30.3] - 2026-12-23
 
 ### Changed

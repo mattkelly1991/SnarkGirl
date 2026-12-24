@@ -72,6 +72,13 @@ def reworded(a):
         prose(a['was'][k]) for k in ('sev', 'ttl', 'why', 'ev', 'cleared') if k in a['was']))
 
 
+DOCS = {'backs': 'the documentation agrees', 'against': 'the documentation says otherwise', 'silent': 'the documentation does not say'}
+
+
+def source(d):
+    return '' if not d.get('src') else ' [Source](<%s>)' % d['src'] if B.WEB.match(d['src']) else ' Source: `%s`' % d['src']
+
+
 def argument(st, m, public=False):
     """Who said what about it, in order.
 
@@ -99,6 +106,9 @@ def argument(st, m, public=False):
             L.append(line(b['by'], say(b['claim'])))
         if b.get('defence'):
             L.append('- **In its defence:** %s' % say(b['defence']))
+    for d in m.get('looks', []):
+        if not (public and d.get('old')):
+            L.append('- **Looked up** (%s) %s%s%s' % (DOCS[d['verdict']], say(d['what']), ' \u201c%s\u201d' % prose(d['quote']) if d.get('quote') else '', source(d)))
     for t in m.get('tests', []):
         L += ['- **Tested** (%s) %s' % ({'real': 'reproduced', 'false': 'did not reproduce'}.get(t['verdict'], 'not settled'), say(t['how']))]
         if t.get('cmd') and not public:

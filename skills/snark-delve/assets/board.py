@@ -1,7 +1,7 @@
 """The Delve — the board, and the rules that govern it.
 
 ONE source of truth. `board.json` holds everything: rooms, party, monsters,
-items, whose turn it is, AP, engagements, bouts, rulings, the Hand's actions
+items, whose turn it is, AP, fights, bouts, rulings, the Hand's actions
 and the log. Both the table server and SnarkGirl's DM CLI go through this
 module, so a rule exists in exactly one place and the browser owns nothing but
 preferences.
@@ -20,9 +20,8 @@ LOCK = threading.RLock()
 
 # ---------------------------------------------------------------- costs
 COST = {
-    'engage': 2,     # and ends your turn
-    'strike': 1,
-    'help': 1,
+    'weigh': 1,      # their 2 cents on a finding, for or against
+    'lookup': 1,     # what do the docs say?
     'raise': 1,
     'unlock': 1,     # send a teammate to an old comment
     'summon': 2,     # call somebody in from the tavern, halfway through
@@ -30,7 +29,6 @@ COST = {
     'scroll': 0,     # an old comment that only the Hand can judge
     'run': 1,
     'test': 1,       # and ends your turn - find out for real whether a monster is one
-    'flee': 1,
     'banish': 0,     # free, on anything standing - not everything is worth a fight
     'item': 0,       # free - loot is for when you need it
     'call': 0,       # free - saying what you believe must never cost a turn
@@ -41,12 +39,12 @@ COST = {
     'choose': 0,     # click an answer to something SnarkGirl asked
     'depart': 0,     # leave the tavern with a party
 }
-TURN_ENDERS = {'engage': 'engaged', 'test': 'testing'}      # and what the log calls it
+TURN_ENDERS = {'test': 'testing'}      # and what the log calls it
 ALIVE = ('lurking', 'wounded')
 TALK = ('say', 'steer')
 # What SnarkGirl may do in the Hand's seat. Not `run` (their own words, on their
 # machine), not `choose` (answering her own questions), and never the ending.
-AUTO_MAY = ('engage', 'strike', 'help', 'flee', 'banish', 'call', 'test', 'raise', 'item', 'unlock', 'grant', 'endturn')
+AUTO_MAY = ('weigh', 'lookup', 'banish', 'call', 'test', 'raise', 'item', 'unlock', 'grant', 'endturn')
 BITE = {'low': 1, 'med': 2, 'high': 3}      # HP an exchange costs whoever is fighting, and what a kill gives back
 LOOKS = 2                        # findings SnarkGirl may add on her own turn, so she does not drown out the party
 RESTLESS = 2                     # rounds a monster is left alone before it goes for whoever found it
@@ -74,6 +72,7 @@ def blank(pr=None):
         'chests': [],                      # old review comments nobody resolved; see chests.py
         'visit': None,                     # going back to a PR: what is different since last time; see visits.py
         'campaign': None,                  # which one, what came before, what comes after; see campaign.py
+        'advice': {},                      # what SnarkGirl would put in the review, and leave out; only the Hand decides
         'mail': [],                        # what the Hand asked a teammate by name, unanswered
         'open': [],                        # raises and runs still waiting on SnarkGirl
     }
@@ -216,13 +215,6 @@ def banished(st, m):
 
 def live_monsters(st):
     return [m for m in st['monsters'] if alive(m) and not banished(st, m)]
-
-
-def engaged_by_hand(st):
-    for mid, who in st.get('eng', {}).items():
-        if who == 'hand' and alive(monster(st, mid)):
-            return monster(st, mid)
-    return None
 
 
 def unsigned(st, m):
@@ -559,7 +551,7 @@ def _check(st, act, kind):
         raise Refused('This is the last stand. Call it, banish it, heal somebody, or finish. '
                       'Anything else you want to say can go at the top of the review.')
 
-    if kind in ('engage', 'strike', 'help', 'flee', 'banish', 'call', 'test'):
+    if kind in ('weigh', 'lookup', 'banish', 'call', 'test'):
         m = monster(st, act.get('monster'))
         if not m:
             raise Refused('There is nothing there.')
@@ -570,38 +562,20 @@ def _check(st, act, kind):
         if banished(st, m):
             raise Refused('You banished %s. It stays gone.' % m['name'])
 
-        if kind == 'engage':
-            busy = engaged_by_hand(st)
-            if busy:
-                raise Refused('You are already fighting %s. Finish it, flee, or banish it.'
-                              % busy['name'])
-            if cornered(m):
-                raise Refused('%s is cornered. Calling it is free.' % m['name'])
-        elif kind == 'call':
+        if kind == 'call':
             if not cornered(m):
                 raise Refused('%s still has answers. Corner it first.' % m['name'])
         elif kind == 'test':
             if testing(st, m):
                 raise Refused('%s is already being tested.' % m['name'])
-        elif st['eng'].get(str(m['id'])) != 'hand' and kind != 'banish':
-            raise Refused('You are not in that fight.')
-        elif st['eng'].get(str(m['id'])) != 'hand' and act.get('auto') and not last_stand(st):
-            raise Refused('Not on auto. What is not worth a fight is for the Hand to say.')
-
-        if kind in ('strike', 'help') and cornered(m):
-            raise Refused('%s has nothing left to say. Call it, flee, or banish it.' % m['name'])
-        if kind == 'strike' and not said('claim'):
-            raise Refused('Say something to it.')
-        if kind == 'engage' and not said('claim'):
-            raise Refused('Open with something: what do you think is wrong, or why is it fine?')
-        if kind == 'help':
-            if m.get('hand'):
-                raise Refused('Nobody can help with this one - it only takes damage '
-                              'from a live run. Asking would waste the AP.')
-            if act.get('to') == 'hand' or not member(st, act.get('to')):
-                raise Refused('Pick a teammate to ask.')
-            if down(member(st, act['to'])):
-                raise Refused('%s is down.' % member(st, act['to'])['n'])
+        elif kind == 'lookup':
+            if looking(st, m):
+                raise Refused('%s is already being looked up.' % m['name'])
+        elif kind == 'weigh':
+            if not said('claim'):
+                raise Refused('Say what you think: what is wrong with it, or why is it fine?')
+        elif act.get('auto') and not said('note'):
+            raise Refused('Say why it is not worth it. The Hand gets to read that.')
 
     elif kind in ('unlock', 'scroll'):
         c = need_chest(st, act.get('chest'))
@@ -644,9 +618,6 @@ def _check(st, act, kind):
 
     ap = hand(st)['ap']
     if ap < COST[kind]:
-        if kind == 'engage':
-            raise Refused('Opening a fight costs %d AP - you have %d. End the turn.'
-                          % (COST[kind], ap))
         raise Refused('Not enough AP for that - you have %d, it costs %d.' % (ap, COST[kind]))
 
 
@@ -699,20 +670,17 @@ def apply(st, act):
         act['text'], act['about'] = e['offers'][act['pick']], e.get('one') or e['text']
         note(st, 'hand', act['text'], icon='\u2611\ufe0f')
 
-    elif kind == 'engage':
-        st['eng'][mid] = 'hand'
+    elif kind == 'weigh':
+        m['moved'] = st['round']
         st['bouts'].setdefault(mid, []).append(
             {'claim': act['claim'], 'defence': None, 'dmg': None, 'by': 'hand', **({'auto': True} if act.get('auto') else {})})
-        note(st, 'hand', 'To %s: %s' % (m['name'], act['claim']), icon='⚔️', monster=m['id'])
+        note(st, 'hand', act['claim'], icon='\U0001FA99', monster=m['id'], room='on ' + m['name'])
 
-    elif kind == 'strike':
-        st['bouts'].setdefault(mid, []).append(
-            {'claim': act['claim'], 'defence': None, 'dmg': None, 'by': 'hand', **({'auto': True} if act.get('auto') else {})})
-        note(st, 'hand', act['claim'], icon='\U0001F5E1️', monster=m['id'])
-
-    elif kind == 'help':
-        note(st, 'hand', 'Asked for help against %s. Asking is not ordering.' % m['name'],
-             icon='\U0001F64B', monster=m['id'], to=[act['to']])
+    elif kind == 'lookup':
+        m['moved'] = st['round']
+        await_ruling(st, act, act.get('how') or 'What do the docs say?', monster=m['id'])
+        note(st, 'hand', 'Look up %s.%s' % (m['name'], ' ' + act['how'] if act.get('how') else ' What do the docs say?'),
+             icon='\U0001F4D6', monster=m['id'])
 
     elif kind == 'raise':
         visit(st, act['file'])
@@ -735,16 +703,11 @@ def apply(st, act):
         c['choice'] = act['pick']
         note(st, 'hand', '%s what %s asked on %s.' % ('Still wants' if act['pick'] == 'keep' else 'Let go of', c['who'], spot(c)), icon='\U0001F4DC')
 
-    elif kind == 'flee':
-        st['eng'].pop(mid, None)
-        note(st, 'hand', 'Broke off %s - it keeps its %d HP. No reward.'
-             % (m['name'], m.get('hp', 0)), icon='\U0001F3F3️', monster=m['id'])
-
     elif kind == 'banish':
         st['eng'].pop(mid, None)
-        st['open'] = [o for o in st['open'] if o is not testing(st, m)]      # nobody needs that answer now
-        st['verdicts'][mid] = {'v': 'banished', 'note': act.get('note', '')}
-        note(st, 'hand', 'Banished %s.' % m['name'], icon='\U0001F525', monster=m['id'])
+        st['open'] = [o for o in st['open'] if str(o.get('monster')) != mid]      # nobody needs that answer now
+        st['verdicts'][mid] = {'v': 'banished', 'note': act.get('note', ''), **({'auto': True} if act.get('auto') else {})}
+        note(st, 'hand', 'Banished %s.%s' % (m['name'], ' ' + act['note'] if act.get('note') else ''), icon='\U0001F525', monster=m['id'])
 
     elif kind == 'test':
         await_ruling(st, act, act.get('how') or 'Find out for real.', monster=m['id'])
@@ -785,7 +748,7 @@ def apply(st, act):
 def play(st, kind, **what):
     """SnarkGirl takes one action in the Hand's seat. Same rules, and every trace says so."""
     n = len(st['log'])
-    for_the_author(st, what.get('claim') if kind in ('engage', 'strike') else '')      # the player's own words are never refused
+    for_the_author(st, what.get('claim') if kind == 'weigh' else '')      # the player's own words are never refused
     apply(st, dict(what, kind=kind, auto=True))
     for e in st['log'][n:]:
         if e['who'] == 'hand':
@@ -859,6 +822,7 @@ def propose(st, mid, who, how, why=''):
 def doubts(m):
     """What was said against a finding that its card has not answered yet."""
     out = ['disputed: ' + t['text'] for t in m.get('takes', []) if t['stance'] == 'refute' and not t.get('seen')]
+    out += ['the docs say otherwise: ' + d['what'] for d in m.get('looks', []) if d['verdict'] == 'against' and not d.get('seen')]
     return out + ['did not reproduce: ' + t['how'] for t in m.get('tests', [])[-1:] if t['verdict'] == 'false' and not t.get('seen')]
 
 
@@ -899,12 +863,14 @@ def amend(st, mid, because, **new):
         'because': because, 'was': {k: m.get(k) for k in new}, 'round': st['round'], 'at': time.time(),
         'signed': bool(new and st['sign'].get(str(m['id'])))})
     # what was said about the old words is history, and does not belong under the new ones
-    for x in m.get('takes', []) + m.get('tests', []) + st['bouts'].get(str(m['id']), []) + m['amended'][:-1]:
+    for x in m.get('takes', []) + m.get('tests', []) + m.get('looks', []) + st['bouts'].get(str(m['id']), []) + m['amended'][:-1]:
         if x.get('defence', '') is not None:           # an argument still waiting for its answer is not history
             x['seen'] = True
             if new:
                 x['old'] = True
     m.update(new)
+    if new:
+        st.get('advice', {}).pop(str(m['id']), None)       # that was about the old words
     note(st, 'sg', '%s: %s' % ('Reworded %s' % m['name'] if new else '%s stands as written' % m['name'], because),
          icon='\u270f\ufe0f', monster=m['id'])
     return m
@@ -947,11 +913,91 @@ def later(st, mid, verdict, why, pr=None):
     return m
 
 
+def stands(st, ref):
+    """What she was judging when she gave her advice. When this changes, the advice is out of date."""
+    if str(ref).startswith('c'):
+        c = need_chest(st, str(ref)[1:])
+        return c.get('is') if c['state'] == 'open' else None
+    m = need_monster(st, ref)
+    return None if banished(st, m) else 'cornered' if cornered(m) else 'up' if alive(m) else m['st']
+
+
+def advised(st, ref):
+    a = st.get('advice', {}).get(str(ref))
+    return a if a and a['on'] == stands(st, ref) else None
+
+
+def advise(st, ref, v, why=''):
+    """SnarkGirl's word on whether it belongs in the review. It ticks nothing, and the review never mentions it."""
+    ref = str(ref)
+    on = stands(st, ref)
+    if on is None or (ref.startswith('c') and on != 'spectre'):
+        raise Refused('That will not be in the review either way.')
+    if v not in ('keep', 'skip', 'yours'):
+        raise Refused('keep, skip, or yours when it really is their call.')
+    if v != 'yours' and not str(why or '').strip():
+        raise Refused('Say why, in a few words. They decide, so give them something to decide with.')
+    no_numbers(st, why)
+    st.setdefault('advice', {})[ref] = {'v': v, 'why': why or '', 'on': on}
+    return st
+
+
+def unadvised(st):
+    """What Finish would list without a word from her."""
+    return [m for m in st['monsters'] if stands(st, m['id']) in ('slain', 'cornered', 'fled') and not advised(st, m['id'])]
+
+
 def unchecked(st, m):
     """The later PRs that touch this finding's file, when nobody has looked yet whether one fixes it."""
     if m['st'] == 'fled' or banished(st, m) or m.get('later'):
         return []
     return ((st['campaign'] or {}).get('later') or {}).get(m.get('file'), [])
+
+
+def looking(st, m):
+    return next((o for o in st['open'] if o['kind'] == 'lookup' and str(o['monster']) == str(m['id'])), None)
+
+
+DOCS = {'backs': 'The docs back this up.', 'against': 'The docs say otherwise.', 'silent': 'The docs do not say.'}
+
+
+def looked(st, mid, verdict, what, src='', quote='', who=None):
+    """What the documentation says, with the place and the words. Memory is not a source, whoever's it is.
+
+    It moves no HP by itself: it says how something is meant to work, and somebody
+    still has to say what that means for this code.
+    """
+    m = need_monster(st, mid)
+    if banished(st, m):
+        raise Refused('%s is banished. Nobody needs to know.' % m['name'])
+    if verdict not in DOCS:
+        raise Refused('A look-up ends in one of: %s.' % ', '.join(DOCS))
+    src, quote = str(src or '').strip(), ' '.join(str(quote or '').split())
+    if not str(what or '').strip():
+        raise Refused('Say what that means for this finding, and for which version. If the docs do not say, say where you looked.')
+    if verdict != 'silent' and not (src and quote):
+        raise Refused('Give the page and the sentence on it that says so: `--src`, `--quote`. If there is none, it is `silent`.')
+    if src and not WEB.match(src) and (re.match(r'[A-Za-z]:|[\\/~]|\w+:', src) or ' ' in src):
+        raise Refused('The source is a web address, or a file in this repo. The PR author has to be able to open it.')
+    if len(quote) > 500:
+        raise Refused('Quote the sentence that settles it, not the page.')
+    if who and not member(st, who):
+        raise Refused('%s is not at this table.' % who)
+    for_the_author(st, what)
+    asked = looking(st, m)
+    if asked:
+        by = next((a for a in st['actions'] if a['id'] == asked['id']), {})
+        who = who or ('sg' if by.get('auto') else 'hand')
+        st['open'] = [o for o in st['open'] if o is not asked]
+    m['moved'] = st['round']
+    m.setdefault('looks', []).append({'verdict': verdict, 'what': what, 'src': src, 'quote': quote, 'by': who or 'sg',
+                                      'round': st['round'], 'at': time.time()})
+    progress(st, '')
+    note(st, 'sg', '%s %s%s' % (DOCS[verdict], what, ' \u201c%s\u201d' % quote if quote else ''), icon='\U0001F4D6', monster=m['id'], src=src)
+    return m
+
+
+WEB = re.compile(r'https?://[^\s<>]+$')
 
 
 def testing(st, m):
@@ -999,32 +1045,35 @@ def tested(st, mid, verdict, how, cmd='', out='', shots=(), was=None):
 
 
 def park(st, mid, why):
-    """Nobody here can run it. It waits, in plain sight, without holding up the turn."""
+    """Nobody here can run it, or look it up. It waits, in plain sight, without holding up the turn."""
     m = need_monster(st, mid)
-    o = testing(st, m)
+    o = next((o for o in (testing(st, m), looking(st, m)) if o and not o.get('parked')), None)
     if not o:
-        raise Refused('Nobody asked for %s to be tested.' % m['name'])
+        raise Refused('Nobody is waiting for %s to be tested or looked up.' % m['name'])
     if not str(why or '').strip():
         raise Refused('Say what it is waiting for.')
     o['parked'] = why
-    note(st, 'sg', 'The test of %s has to wait: %s' % (m['name'], why), icon='\U0001F9EA', monster=m['id'])
+    note(st, 'sg', '%s %s has to wait: %s' % ('The test of' if o['kind'] == 'test' else 'Looking up', m['name'], why),
+         icon='\U0001F9EA' if o['kind'] == 'test' else '\U0001F4D6', monster=m['id'])
 
 
 def pressing(st):
-    """What is open and can be dealt with now. A parked test is neither forgotten nor in the way."""
+    """What is open and can be dealt with now. What is parked is neither forgotten nor in the way."""
     return [o for o in st['open'] if not o.get('parked')]
 
 
 def settle(st, re=None):
     """SnarkGirl answered. With one thing open it is that one; with several she says which."""
     if re is None:
-        quick = [o for o in st['open'] if o['kind'] != 'test']     # a test ends with a result
+        quick = [o for o in st['open'] if o['kind'] not in ('test', 'lookup')]     # those end with a result
         if len(quick) == 1:
             st['open'].remove(quick[0])
     elif not any(o['id'] == re for o in st['open']):
         raise Refused('Nothing with the id %s is waiting on you.' % re)
     elif any(o['id'] == re and o['kind'] == 'test' for o in st['open']):
         raise Refused('A test ends with its result: `tested`. If nobody here can run it, `park` it.')
+    elif any(o['id'] == re and o['kind'] == 'lookup' for o in st['open']):
+        raise Refused('A look-up ends with what the docs say: `looked`. If nobody here can reach them, `park` it.')
     else:
         st['open'] = [o for o in st['open'] if o['id'] != re]
     for s in st['progress']:
@@ -1336,7 +1385,7 @@ def damage(st, mid, n, by, text=None, defence=None):
     """Land evidence on a monster. 0 HP is CORNERED, never automatically slain.
 
     n=0 means the defence held. `by='hand'` answers the Hand's open argument.
-    Win or lose, every exchange costs the one fighting some HP of their own.
+    Win or lose, every exchange costs a teammate some HP. The Hand is giving an opinion, not fighting, and pays nothing.
     """
     m, n = need_monster(st, mid), int(n)
     if not alive(m) or banished(st, m):
@@ -1366,11 +1415,14 @@ def damage(st, mid, n, by, text=None, defence=None):
         open_bout = {'claim': text or 'Hit for %d.' % n, 'defence': defence or '', 'dmg': n, 'took': took, 'by': by}
         bouts.append(open_bout)
     e = {}
-    if text or n:
+    if open_bout and by == 'hand' and defence and not text:          # her answer, in her name: the Hand did not say this
+        e = note(st, 'sg', defence + (' It loses %d HP.' % n if n else ''), monster=m['id'], room='on ' + m['name'],
+                 by='hand', dmg=n, **({'beat': 'hit'} if n else {}))
+    elif text or n:
         e = note(st, by, text or 'Hit %s for %d.' % (m['name'], n), monster=m['id'],
                  dmg=n, **({'beat': 'hit'} if n else {}))
     if open_bout:
-        open_bout['bite'] = e['bite'] = hurt(st, by, BITE[m['sev']], m)
+        open_bout['bite'] = e['bite'] = 0 if by == 'hand' else hurt(st, by, BITE[m['sev']], m)
     return st
 
 
@@ -1421,7 +1473,7 @@ def flee(st, mid, by, why=None, was=None):
     m['st'], m['cleared'] = 'fled', why
     for b in st['bouts'].get(str(m['id']), []):
         if b.get('defence') is None:
-            b.update(defence=why, dmg=0, bite=hurt(st, b['by'], BITE[m['sev']], m))
+            b.update(defence=why, dmg=0, bite=0 if b['by'] == 'hand' else hurt(st, b['by'], BITE[m['sev']], m))
     st['eng'].pop(str(m['id']), None)
     spectre = unmask(st, m)
     if m.get('chest') is not None:

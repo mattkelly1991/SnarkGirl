@@ -48,7 +48,7 @@ def monster(**kw):
 
 
 def do(st, kind, **kw):
-    if kind == 'engage':
+    if kind == 'weigh':
         kw.setdefault('claim', 'is this right?')
     return B.apply(st, dict(kind=kind, **kw))
 
@@ -74,32 +74,87 @@ class Rules(unittest.TestCase):
 
     def cornered(self):
         st = table()
-        do(st, 'engage', monster=1)
+        do(st, 'weigh', monster=1)
         B.damage(st, 1, 2, 'delver', 'boom', 'ow')
         st['turn'] = 'hand'
         return st
 
-    def test_engage_costs_two_and_ends_the_turn(self):
-        st = table()
-        do(st, 'engage', monster=1)
-        self.assertEqual((st['turn'], st['round'], B.hand(st)['ap']), ('party', 2, 4))
-
-    def test_engage_refusals(self):
-        st = table()
-        self.refused('Open with something', do, st, 'engage', monster=1, claim=' ')
-        B.hand(st)['ap'] = 1
-        self.refused('costs 2 AP', do, st, 'engage', monster=1)
-        B.hand(st)['ap'] = 5
+    def test_two_cents_on_anything_without_picking_a_fight(self):
+        st = self.cornered()
         B.add_monster(st, monster(name='Two'))
-        do(st, 'engage', monster=1)
-        self.refused('not your turn', do, st, 'engage', monster=2)
-        st['turn'] = 'hand'
-        self.refused('already fighting', do, st, 'engage', monster=2)
+        ap = B.hand(st)['ap']
+        self.refused('Say what you think', do, st, 'weigh', monster=2, claim=' ')
+        do(st, 'weigh', monster=2)
+        do(st, 'weigh', monster=1, claim='the caller holds the lock, so it is fine')      # a cornered one, and in its favour
+        self.assertEqual((st['turn'], B.hand(st)['ap'], st['eng']), ('hand', ap - 2, {}))
+        hp = B.hand(st)['hp']
+        B.damage(st, 2, 1, 'hand', defence='fair')
+        B.flee(st, 1, 'sg', 'the caller holds the lock')
+        self.assertEqual((B.hand(st)['hp'], B.unanswered(st)), (hp, []), 'an opinion costs no HP')
+        B.hand(st)['ap'] = 0
+        self.refused('Not enough AP', do, st, 'weigh', monster=2)
+
+    def test_looking_it_up(self):
+        st = table()
+        do(st, 'lookup', monster=1, how='is it safe to call twice?')
+        self.assertEqual((st['turn'], st['open'][0]['kind']), ('hand', 'lookup'), 'the turn goes on')
+        self.refused('already being looked up', do, st, 'lookup', monster=1)
+        B.settle(st)
+        self.assertTrue(st['open'], 'talking is not looking it up')
+        self.refused('what the docs say', B.settle, st, 1)
+        self.refused('Still waiting on you: #1 lookup', B.hand_back, st)
+        page = 'https://example.com/docs(8)'
+        self.refused('the sentence on it', B.looked, st, 1, 'against', 'fine in 8.0', page)
+        self.refused('Quote the sentence', B.looked, st, 1, 'against', 'fine in 8.0', page, 'x' * 501)
+        for bad in ('C:/Users/me/x.md', '/etc/x', '~/x', 'javascript:alert(1)', 'https://a b', 'file:///x'):
+            self.refused('able to open it', B.looked, st, 1, 'against', 'fine', bad, 'q')
+        self.refused('Say it without', B.looked, st, 1, 'silent', 'the Ranger looked')
+        B.looked(st, 1, 'against', 'fine in 8.0', page, 'Safe to call twice.')
+        self.assertEqual((st['open'], st['monsters'][0]['hp'], st['monsters'][0]['looks'][0]['by']), ([], 2, 'hand'))
+        self.assertIn('docs say otherwise', B.disputed(st, st['monsters'][0])[0])
+        r = ending.review(st, [1])
+        self.assertIn('(the documentation says otherwise) fine in 8.0 \u201cSafe to call twice.\u201d [Source](<%s>)' % page, json.dumps(r, ensure_ascii=False))
+        B.amend(st, 1, 'still wrong in 7.0', ttl='it breaks in 7.0')
+        self.assertEqual(B.disputed(st, st['monsters'][0]), [])
+        B.flee(st, 1, 'sg', 'nothing runs 7.0')
+        self.assertIn([5, 'had The Wyrm looked up'], heroes.earned(st)['hand'])
+
+    def test_her_advice_is_only_advice(self):
+        st = self.cornered()
+        picks, text = ending.default_picks(st), ending.report(st)
+        self.assertEqual([m['id'] for m in B.unadvised(st)], [1])
+        self.refused('Say why', B.advise, st, 1, 'skip')
+        B.advise(st, '1', 'skip', 'nobody would act on it')
+        self.assertEqual((B.unadvised(st), ending.default_picks(st), ending.report(st)), ([], picks, text), 'nothing else moves')
+        self.assertNotIn('nobody would act', json.dumps(ending.review(st, [1])))
+        B.amend(st, 1, 'narrower', ttl='it breaks on Tuesdays')
+        self.assertIsNone(B.advised(st, 1), 'that was about the old words')
+        B.advise(st, 1, 'yours')
+        self.assertEqual(B.unadvised(st), [])
+        B.flee(st, 1, 'sg', 'guarded')
+        self.assertEqual([m['id'] for m in B.unadvised(st)], [1], 'it is something else now')
+        do(st, 'raise', claim='x', file=F)
+        B.add_monster(st, monster(name='Two', by='hand'))
+        do(st, 'banish', monster=2, note='x')
+        self.refused('either way', B.advise, st, 2, 'keep', 'x')
+
+    def test_a_teammate_or_snarkgirl_can_have_it_looked_up_without_a_click(self):
+        st = table()
+        B.looked(st, 1, 'backs', 'as it says', 'docs/api.md', 'Never call twice.', who='ranger')
+        B.looked(st, 1, 'silent', 'not in the reference or the changelog')
+        self.assertEqual([d['by'] for d in st['monsters'][0]['looks']], ['ranger', 'sg'])
+        do(st, 'lookup', monster=1)
+        B.park(st, 1, 'needs the terminal')
+        self.assertEqual(B.pressing(st), [])
+        do(st, 'banish', monster=1)
+        self.assertEqual(st['open'], [])
+        self.refused('banished', B.looked, st, 1, 'silent', 'x')
 
     def test_a_refusal_changes_nothing(self):
         st = table()
         before = json.dumps(st)
-        self.refused('not in that fight', do, st, 'strike', monster=1, claim='x')
+        self.refused('Say what you think', do, st, 'weigh', monster=1, claim='')
+        self.refused('knows how to', do, st, 'engage', monster=1)
         self.refused('knows how to', do, st, 'cheat')
         self.assertEqual(before, json.dumps(st))
 
@@ -120,10 +175,10 @@ class Rules(unittest.TestCase):
 
     def test_banished_stays_gone(self):
         st = table()
-        do(st, 'engage', monster=1)
+        do(st, 'weigh', monster=1)
         st['turn'] = 'hand'
         do(st, 'banish', monster=1, note='meh')
-        self.refused('stays gone', do, st, 'engage', monster=1)
+        self.refused('stays gone', do, st, 'weigh', monster=1)
         self.refused('off the board', B.damage, st, 1, 1, 'delver')
 
     def test_anything_can_be_banished_for_free(self):
@@ -139,13 +194,13 @@ class Rules(unittest.TestCase):
         self.assertEqual((st['turn'], B.live_monsters(st), st['open'], st['eng']), ('hand', [], [], {}))
         self.refused('stays gone', do, st, 'call', monster=1)
 
-    def test_on_auto_only_her_own_fight_can_be_banished(self):
+    def test_on_auto_she_can_banish_with_a_reason(self):
         st = table()
-        B.add_monster(st, monster(name='Two'))
-        st['auto'], st['eng'] = {'since': 1, 'at': 1}, {'1': 'hand'}
-        self.refused('for the Hand to say', B.play, st, 'banish', monster=2, note='x')
-        B.play(st, 'banish', monster=1, note='x')
-        self.assertTrue(B.banished(st, B.monster(st, 1)))
+        st['auto'] = {'since': 1, 'at': 1}
+        self.refused('why it is not worth it', B.play, st, 'banish', monster=1)
+        B.play(st, 'banish', monster=1, note='a matter of taste')
+        self.assertEqual(st['verdicts']['1'], {'v': 'banished', 'note': 'a matter of taste', 'auto': True})
+        self.assertIn('a matter of taste', st['log'][-1]['text'])
 
     def test_a_kill_needs_zero_hp_and_every_signature(self):
         st = table()
@@ -162,18 +217,16 @@ class Rules(unittest.TestCase):
         self.assertEqual(st['monsters'][0]['st'], 'slain')
         self.assertIn('p', st['items'])
 
-    def test_a_cornered_monster_cannot_be_argued_with(self):
-        self.refused('nothing left to say', do, self.cornered(), 'strike', monster=1, claim='x')
-
     def test_the_hands_argument_must_be_answered(self):
         st = table()
-        do(st, 'engage', monster=1)
+        do(st, 'weigh', monster=1)
         st['turn'] = 'hand'
         self.refused('owes the Hand', B.hand_back, st)
         B.damage(st, 1, 1, 'delver', 'mine', 'no')
         self.assertIsNone(st['bouts']['1'][0]['defence'], 'a teammate must not take the reply')
         B.damage(st, 1, 0, 'hand', defence='it is clamped')
         self.assertEqual(st['bouts']['1'][0]['defence'], 'it is clamped')
+        self.assertEqual((st['log'][-1]['who'], st['log'][-1]['text']), ('sg', 'it is clamped'), 'she says it, not the Hand')
         back(st)
 
     def test_hand_only_monsters_ignore_reading(self):
@@ -326,15 +379,16 @@ class Auto(unittest.TestCase):
         st = table()
         self.refused('Auto is off', B.play, st, 'endturn')
         do(st, 'auto', on=True)
-        self.refused('Turn Auto off', do, st, 'engage', monster=1)
+        self.refused('Turn Auto off', do, st, 'weigh', monster=1)
         do(st, 'say', text='go on then')
         for kind, kw in (('run', {'cmd': 'x'}), ('choose', {'offer': 1, 'pick': 0}), ('auto', {'on': False}), ('say', {'text': 'x'})):
             self.refused('Not on auto', B.play, st, kind, **kw)
-        B.play(st, 'engage', monster=1, claim='hm?')
+        B.play(st, 'weigh', monster=1, claim='hm?')
         self.assertTrue(st['log'][-1]['auto'])
-        self.assertEqual((st['turn'], B.hand(st)['ap']), ('party', 4))
-        self.refused('not your turn', B.play, st, 'endturn')
+        self.assertEqual((st['turn'], B.hand(st)['ap']), ('hand', 4))
         B.damage(st, 1, 2, 'hand', defence='fine')
+        B.play(st, 'endturn')
+        self.refused('not your turn', B.play, st, 'endturn')
         back(st)
         B.play(st, 'call', monster=1)
         self.assertEqual(st['sign']['1'], {'hand': 'auto'})
@@ -343,7 +397,7 @@ class Auto(unittest.TestCase):
         B.slay(st, 1, 'sg')
         self.assertIn('Signed by The Hand, ', ending.report(st))
         self.assertNotIn('on auto', ending.report(st))
-        self.refused('Say it without', B.play, st, 'engage', monster=1, claim='as the Ranger said')
+        self.refused('Say it without', B.play, st, 'weigh', monster=1, claim='as the Ranger said')
 
     def test_only_the_hand_or_the_end_turns_it_off(self):
         st = table(hp=3)
@@ -374,9 +428,9 @@ class HitPoints(unittest.TestCase):
 
     def test_fighting_hurts_whoever_does_it_and_only_a_kill_pays(self):
         st = table(sev='med')
-        do(st, 'engage', monster=1)
+        do(st, 'weigh', monster=1)
         B.damage(st, 1, 0, 'hand', defence='it is guarded')
-        self.assertEqual((self.hp(st, 'hand'), st['bouts']['1'][0]['bite']), (6, 2), 'a defence that holds hurts too')
+        self.assertEqual((self.hp(st, 'hand'), st['bouts']['1'][0]['bite']), (8, 0), 'the Hand is not the one fighting')
         B.damage(st, 1, 2, 'ranger', 'boom')
         self.assertEqual((self.hp(st, 'ranger'), self.hp(st, 'oracle')), (5, 5))
         for w in ('oracle', 'sg'):
@@ -387,9 +441,9 @@ class HitPoints(unittest.TestCase):
         potion = next(iter(st['items'].values()))
         self.assertEqual((potion['hp'], potion['kind']), (2, 'potion'))
         st = table(sev='high')
-        do(st, 'engage', monster=1)
+        do(st, 'weigh', monster=1)
         B.flee(st, 1, 'sg', 'the caller checks')
-        self.assertEqual((self.hp(st, 'hand'), st['items']), (5, {}), 'it fled, and it still hurts')
+        self.assertEqual((self.hp(st, 'hand'), st['items']), (8, {}), 'no kill, no reward')
 
     def test_items(self):
         st = table()
@@ -444,13 +498,14 @@ class HitPoints(unittest.TestCase):
         st = table()
         B.add_monster(st, monster(name='Other', hp=3))
         B.member(st, 'hand')['hp'] = 1
-        do(st, 'engage', monster=1)
+        do(st, 'weigh', monster=1)
         st['items'] = {'p': {'n': 'Tonic', 'kind': 'potion', 'hp': 2}}
         B.damage(st, 1, 2, 'hand', defence='fair')
+        B.hurt(st, 'hand', 1, st['monsters'][1])
         self.assertTrue(B.last_stand(st))
         self.assertIn('last stand', st['log'][-1]['text'])
         back(st)
-        for kind, kw in (('endturn', {}), ('engage', {'monster': 2}), ('test', {'monster': 2}), ('raise', {'claim': 'x', 'file': F})):
+        for kind, kw in (('endturn', {}), ('weigh', {'monster': 2}), ('lookup', {'monster': 2}), ('test', {'monster': 2}), ('raise', {'claim': 'x', 'file': F})):
             self.refused('last stand', do, st, kind, **kw)
         do(st, 'call', monster=1)
         B.hand(st)['ap'] = 0
@@ -476,7 +531,7 @@ class HitPoints(unittest.TestCase):
         st = table()
         for p in st['party']:
             del p['hp'], p['hpmax']
-        do(st, 'engage', monster=1)
+        do(st, 'weigh', monster=1)
         B.damage(st, 1, 2, 'hand', defence='fair')
         st['round'] += 9
         B.prowl(st)
@@ -658,8 +713,8 @@ class HerLook(unittest.TestCase):
         self.refused('weighed in on Hers', B.hand_back, st)       # they have to answer in person
         B.take(st, 2, 'ranger', 'refute', 'guarded upstream')
         B.hand_back(st)
-        do(st, 'engage', monster=2)                               # the player can still step in
-        self.assertEqual(st['eng']['2'], 'hand')
+        do(st, 'weigh', monster=2)                               # the player can still have a say
+        self.assertEqual(st['eng']['2'], 'ranger')
         st = table()
         do(st, 'endturn')
         B.read(st, 'ranger', ['Foo.cs'])
@@ -1739,8 +1794,9 @@ class Heroes(Home):
     def test_auto_earns_the_hand_nothing(self):
         st = table()
         do(st, 'auto', on=True)
-        B.play(st, 'engage', monster=1, claim='hm?')
+        B.play(st, 'weigh', monster=1, claim='hm?')
         B.damage(st, 1, 2, 'hand', defence='fair')
+        B.play(st, 'endturn')
         st['turn'], st['monsters'][0]['tests'] = 'hand', [{'verdict': 'real'}]
         st['actions'].append({'id': 9, 'kind': 'test', 'monster': 1, 'auto': True})
         st['monsters'][0]['st'] = 'slain'
@@ -1865,7 +1921,7 @@ class Plain(unittest.TestCase):
         B.tested(st, 1, 'unclear', 'no setup')
         self.refused('Say it without', B.propose, st, 1, 'ranger', 'run it', 'as the Bard said')
         st['turn'] = 'hand'
-        do(st, 'engage', claim='Ranger, is the card right?', monster=1)      # the player says what they like
+        do(st, 'weigh', claim='Ranger, is the card right?', monster=1)      # the player says what they like
 
     def test_what_nobody_can_be_sure_about_is_shown_to_the_player(self):
         st = self.table()

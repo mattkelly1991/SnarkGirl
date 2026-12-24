@@ -29,7 +29,7 @@ const alive = m => m && (m.st === 'lurking' || m.st === 'wounded');
 const verdictOf = m => (S.verdicts||{})[String(m.id)];
 const liveM = () => (S.monsters||[]).filter(m => alive(m) && (verdictOf(m)||{}).v !== 'banished');
 const cornered = m => m && m.hp <= 0 && alive(m);
-const myFight = () => (S.monsters||[]).find(m => (S.eng||{})[String(m.id)] === 'hand' && alive(m));
+const heldBy = m => { const w=(S.eng||{})[String(m.id)]; return alive(m) && w && w!=='hand' ? w : null; };   // the teammate it has hold of
 const auto = () => !!(S && S.auto && S.status === 'open');
 const myTurn = () => S && S.turn === 'hand' && S.status === 'open' && !S.auto;
 const isDown = p => !!p && (!!p.home || p.hp !== undefined && p.hp <= 0);
@@ -305,7 +305,7 @@ function anno(){
        <span style="color:${p.col}">· drawn by ${p.n}</span>
        ${m.line==null?'<span>· no line in this diff</span>':''}
        ${m.chest!=null?`<span style="color:#e8b44a">· 🧰 ${esc(((S.chests||[]).find(c=>c.id===m.chest)||{}).who||'somebody')} said so first</span>`:''}
-       ${(S.eng||{})[String(m.id)]&&alive(m)?`<span style="color:#ff6b6b">· ⚔️ engaged by ${nameOf(S.eng[String(m.id)]).n}</span>`:''}
+       ${heldBy(m)?`<span style="color:#ff6b6b">· ⚔️ fighting ${nameOf(heldBy(m)).n}</span>`:''}
        ${m.hand?'<span style="color:#ff9f45">· ✋ only a live run damages it</span>':''}
        ${m.st==='slain'?`<span style="color:#7ddb8f">· 💀 ${Object.keys(sg).length} signed</span>`:''}
        ${m.caught?`<span style="color:${spectre(m)?'#b9a6ff':'#ff7d92'}">· ${caughtBy(m)}</span>`:''}
@@ -342,24 +342,29 @@ function btns(m){
   const ask=`<button onclick="event.stopPropagation();askAbout(${m.id})">💬 ask</button>`;
   if((verdictOf(m)||{}).v==='banished') return '';
   if(!alive(m)) return ask;
-  const mine=(S.eng||{})[String(m.id)]==='hand', out=[];
+  const out=[];
   if(cornered(m)) out.push(signersOf(m.id).hand ? `<span class="onrec">${signersOf(m.id).hand==='auto'?'🤖 signed for you on auto':'✋ you are on record'}</span>`
                                                 : actBtn('⚖️ call it: is this really a bug?',0,`callPanel(${m.id})`,'callb'));
-  else if(mine){
-    out.push(m.hand ? actBtn('⚗️ run something at it',1,'openRun()','go')
-                    : actBtn('🗡️ press the argument',1,`openAttack(${m.id})`,'go'));
-    if(!m.hand) out.push(actBtn('🙋 ask for help',1,`askHelp(${m.id})`)); }
-  else if(!myFight()) out.push(actBtn('⚔️ engage, ends your turn',2,`openAttack(${m.id},true)`,'go'));
-  if(!testOn(m)) out.push(actBtn((m.wants||[]).length?`🧪 test it, like ${m.wants.map(w=>nameOf(w).n).join(' and ')} said`:'🧪 test it, ends your turn',1,`openTest(${m.id})`,(m.wants||[]).length?'go':''));
-  if(mine&&!lastStand()) out.push(actBtn('🏳️ flee',1,`act('flee',{monster:${m.id}})`));
+  if(m.hand&&!cornered(m)) out.push(actBtn('⚗️ run something at it',1,'openRun()','go'));
+  if(!lastStand()){
+    out.push(actBtn('🪙 add my 2 cents',1,`openWeigh(${m.id})`,cornered(m)||m.hand?'':'go'));
+    if(!testOn(m)) out.push(actBtn((m.wants||[]).length?`🧪 test it, like ${m.wants.map(w=>nameOf(w).n).join(' and ')} said`:'🧪 test it, ends your turn',1,`openTest(${m.id})`,(m.wants||[]).length?'go':''));
+    if(!lookOn(m)) out.push(actBtn('📖 look it up',1,`openLook(${m.id})`)); }
   out.push(actBtn('🔥 banish',0,`banish(${m.id})`));
   return out.join('')+ask; }
 const amended = m => (m.amended||[]).map(a=>{ const was=[a.was.ttl,a.was.why,a.was.cleared].filter(Boolean).join(' ');
   return `<div class="why amd">${Object.keys(a.was).length?'✏️ Reworded':'✔️ Stands as written'}: ${esc(a.because)}${was?`<br><s>${esc(was)}</s>`:''}</div>`; }).join('');
 const testOn = m => (S.open||[]).find(o=>o.kind==='test'&&String(o.monster)===String(m.id));
 const TV2 = {real:['It happened','#ff8f8f'],false:['It did not happen','#7ddb8f'],unclear:['Not settled','#e8b44a']};
+const lookOn = m => (S.open||[]).find(o=>o.kind==='lookup'&&String(o.monster)===String(m.id));
+const LV2 = {backs:['The docs back it up','#8fc7ff'],against:['The docs say otherwise','#ff8f8f'],silent:['The docs do not say','#e8b44a']};
+const srcLink = u => !u ? '' : /^https?:\/\/[^\s<>]+$/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${esc(u.replace(/^https?:\/\/(www\.)?/,'').slice(0,70))}</a>` : `<code>${esc(u)}</code>`;
+const looks = m => { const o=lookOn(m);
+  return (m.looks||[]).map(d=>`<div class="tst" style="--c:${LV2[d.verdict][1]}"><b>📖 ${LV2[d.verdict][0]}</b> ${esc(d.what)}
+      ${d.quote?`<blockquote>${esc(d.quote)}</blockquote>`:''}${d.src?`<div class="srcl">${srcLink(d.src)}</div>`:''}</div>`).join('')
+    +(o&&o.parked?`<div class="tst" style="--c:#e8b44a"><b>📖 Waiting for the SnarkGirl in your terminal.</b> ${esc(o.parked)}</div>`:o?`<div class="judging" role="status">${ring('📖')}<div><b>${esc(sgDoing()||'Looking it up')}</b> ${clock(o.at)}</div></div>`:''); };
 const tests = m => { const o=testOn(m);
-  return (m.tests||[]).map(t=>`<div class="tst" style="--c:${TV2[t.verdict][1]}"><b>🧪 ${TV2[t.verdict][0]}</b> ${esc(t.how)}
+  return looks(m)+(m.tests||[]).map(t=>`<div class="tst" style="--c:${TV2[t.verdict][1]}"><b>🧪 ${TV2[t.verdict][0]}</b> ${esc(t.how)}
       ${(t.shots||[]).length?`<div class="shots">${t.shots.map(f=>`<a href="shots/${esc(f)}" target="_blank"><img src="shots/${esc(f)}" alt="Screenshot from the test"></a>`).join('')}</div>`:''}
       ${t.cmd||t.out?`<details onclick="event.stopPropagation()"><summary>What was run</summary><pre>${esc([t.cmd&&'> '+t.cmd,t.out].filter(Boolean).join('\n\n'))}</pre></details>`:''}</div>`).join('')
     +(o&&o.parked?`<div class="tst" style="--c:#e8b44a"><b>🧪 Waiting for the SnarkGirl in your terminal.</b> ${esc(o.parked)}</div>`:o?`<div class="judging" role="status">${ring('🧪')}<div><b>${esc(sgDoing()||'Setting up the test')}</b> ${clock(o.at)}</div></div>`:''); };
@@ -388,7 +393,7 @@ function board(){
   const up=liveM(); bc.textContent=up.length+' up';
   const ban=(S.monsters||[]).filter(m=>(verdictOf(m)||{}).v==='banished');
   const order=[...(S.monsters||[])].filter(m=>(verdictOf(m)||{}).v!=='banished')
-    .sort((a,b)=>(alive(b)-alive(a))||((S.eng||{})[b.id]==='hand')-((S.eng||{})[a.id]==='hand')||(a.hp-b.hp));
+    .sort((a,b)=>(alive(b)-alive(a))||(a.hp-b.hp));
   document.getElementById('board').innerHTML = knownBefore()+order.map(m=>{
     const p=P()[m.by]||nameOf(m.by), col=alive(m)?SEV[m.sev]:'#8a8a8a', vd=verdictOf(m);
     const sg=Object.keys(signersOf(m.id)).length;
@@ -398,19 +403,19 @@ function board(){
       <div class="r2">${hpbar(m,56)}<span>${m.hp}/${m.max}</span>
       <span class="chip" style="background:${p.col}22;color:${p.col}">${p.ic}</span>
       ${cornered(m)?'<span class="chip corn">⚖️ cornered</span>':''}
-      ${(S.eng||{})[String(m.id)]?'<span class="chip" style="background:#3a1a1a;color:#ff8f8f">⚔️ engaged</span>':''}
+      ${heldBy(m)?`<span class="chip" style="background:#3a1a1a;color:#ff8f8f">⚔️ fighting ${nameOf(heldBy(m)).n}</span>`:''}
       ${m.hand?'<span class="chip" style="background:#3a2d15;color:#e8b44a">✋only you</span>':''}
       ${m.st==='slain'?`<span class="chip" style="background:#1d3326;color:#7ddb8f">💀 ${sg} signed</span>`:''}
       ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled</span>':''}${m.caught?`<span class="chip" style="background:#2b1a24;color:${spectre(m)?'#b9a6ff':'#ff7d92'}">${caughtBy(m)}</span>`:''}
-      ${testOn(m)?`<span class="chip" style="background:#12302a;color:#7ddb8f">🧪 ${testOn(m).parked?'test parked':'testing '+clock(testOn(m).at)}</span>`:(m.tests||[]).length?`<span class="chip" style="background:#12302a;color:${TV2[m.tests.at(-1).verdict][1]}">🧪 ${TV2[m.tests.at(-1).verdict][0].toLowerCase()}</span>`:''}${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
-      ${sel===m.id||cornered(m)||lastStand()&&alive(m)||(S.eng||{})[String(m.id)]==='hand'&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
+      ${testOn(m)?`<span class="chip" style="background:#12302a;color:#7ddb8f">🧪 ${testOn(m).parked?'test parked':'testing '+clock(testOn(m).at)}</span>`:(m.tests||[]).length?`<span class="chip" style="background:#12302a;color:${TV2[m.tests.at(-1).verdict][1]}">🧪 ${TV2[m.tests.at(-1).verdict][0].toLowerCase()}</span>`:''}${lookOn(m)?`<span class="chip" style="background:#14283a;color:#8fc7ff">📖 ${lookOn(m).parked?'look-up parked':'looking it up '+clock(lookOn(m).at)}</span>`:(m.looks||[]).length?`<span class="chip" style="background:#14283a;color:#8fc7ff">📖 ${LV2[m.looks.at(-1).verdict][0].toLowerCase()}</span>`:''}${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
+      ${sel===m.id||cornered(m)||lastStand()&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
     + (chests().length?`<div class="exhl" style="margin:16px 0 6px">🧰 Old review comments (${chests().length})</div>${tally3()?`<div class="hintline" style="margin:0 0 6px">So far: ${tally3()}</div>`:''}`
         +(chests().some(canResolve)?`<button class="replay" onclick="openResolve()">✅ ${chests().filter(canResolve).length} settled. Resolve on GitHub…</button>`:'')
         +chests().map(c=>`<div class="fc chest" style="border-left-color:${c.state==='open'?CH[c.is][2]:'#e8b44a'}" onclick="if(!event.target.closest('button,a')&&fileIn(${jsq(c.file)}))go(${jsq(c.file)})">${chestCard(c)}
           <div class="mfile">▣ ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}</div></div>`).join(''):'')
     + (ban.length?`<div class="banbox" onclick="this.classList.toggle('open')">
         🔥 <b>${ban.length} banished</b> — not worth fixing<span style="float:right;opacity:.6">show</span>
-        <div class="banlist">${ban.map(m=>`<div>${esc(m.name)} — <i>${esc((verdictOf(m)||{}).note||'no reason given')}</i></div>`).join('')}</div></div>`:''); }
+        <div class="banlist">${ban.map(m=>`<div>${verdictOf(m).auto?'<span title="SnarkGirl did this for you on Auto">🤖</span> ':''}${esc(m.name)} — <i>${esc((verdictOf(m)||{}).note||'no reason given')}</i></div>`).join('')}</div></div>`:''); }
 
 function useOn(k){ const it=S.items[k];
   document.getElementById('sheet').innerHTML=`
@@ -465,7 +470,7 @@ function dlgR(){
     const body = e.kind==='turn'
       ? `<div class="tx">${links(ticks(linkify(esc(e.one||e.text))))}</div>
          ${e.one&&e.text?`<div class="tx it">“${links(ticks(linkify(esc(e.text))))}”</div>`:''}`
-      : `<div class="tx">${e.icon?e.icon+' ':''}${links(ticks(chipRefs(chipMentions(e.text||''))))}</div>`;
+      : `<div class="tx">${e.icon?e.icon+' ':''}${links(ticks(chipRefs(chipMentions(e.text||''))))}${e.src?` <span class="srcl">${srcLink(e.src)}</span>`:''}</div>`;
     const ask = e.offers ? `<div class="offers">${e.offers.map((t,i)=> e.chosen==null
         ? `<button onclick="this.closest('.offers').classList.add('sent');act('choose',{offer:${e.offer},pick:${i}})">${esc(t)}</button>`
         : `<span class="${i===e.chosen?'yes':''}">${i===e.chosen?'✓ ':''}${esc(t)}</span>`).join('')}</div>` : '';
@@ -532,8 +537,8 @@ function epilogue(){ const e=S.ending||{};
     <button class="tg" onclick="reopen()">keep playing</button>`; }
 async function reopen(){ await send1('/reopen',{id:location.pathname.split('/')[2]}); }
 function narrate(){
-  const up=liveM().sort((a,b)=>a.hp-b.hp), fight=myFight(), corn=up.filter(cornered);
-  const weak=up.filter(m=>!(S.eng||{})[String(m.id)]&&!cornered(m))[0];
+  const up=liveM().sort((a,b)=>a.hp-b.hp), corn=up.filter(cornered);
+  const weak=up.filter(m=>!cornered(m)&&!testOn(m)&&!lookOn(m))[0];
   const n=st=>(S.monsters||[]).filter(m=>m.st===st).length;
   const waitingOnYou=corn.filter(m=>!signersOf(m.id).hand), bits=[];
   if(lastStand()) return `<em class="ls">This is the last stand.</em> ${isDown(me())?'You are out of HP.':'Everyone beside you is down.'} `
@@ -544,10 +549,8 @@ function narrate(){
   const soon=up.filter(m=>me().hp!==undefined&&!cornered(m)&&!testOn(m)&&S.round+1-(m.moved||S.round)>=2);
   if(soon.length) bits.push(`${soon.slice(0,3).map(ref).join(', ')}${soon.length>3?` and ${soon.length-3} more`:''} ${soon.length>1?'have':'has'} been left alone too long, and will <em>attack</em> when you end your turn.`);
   if(waitingOnYou.length) bits.push(`${waitingOnYou.map(ref).join(', ')} ${waitingOnYou.length>1?'are':'is'} <em>cornered</em> and waiting on your word.`);
-  if(fight&&!cornered(fight)) bits.push(`You are <em>in a fight</em> with ${ref(fight)}, ${fight.hp}/${fight.max} HP.`
-    +(fight.hand?' Only a live run can hurt it.':''));
-  else if(weak&&!fight) bits.push(me().ap>=2 ? `${ref(weak)} is the softest target at ${weak.hp} HP, or go read something and raise what you find.`
-                                             : `Not enough AP to open a fight. Raise something, or end your turn.`);
+  if(weak) bits.push(me().ap>=1 ? `What do you make of ${ref(weak)}? Add your 2 cents, have it tested, or have it looked up.`
+                                : `No AP left. Banish what is not worth it, or end your turn.`);
   if(wanted().length) bits.push(`${wanted().map(e=>`${nameOf(e.who).n} is asking for <em>${esc(S.items[e.req.item].n)}</em>`).join(', ')}: see Banter.`);
   if(caveClear()) bits.push('<em>The '+(S.place?esc(S.place.n):'cave')+' is clear.</em> Nothing is standing and every room has been entered. Finish whenever you like.');
   else if(!up.length) bits.push('Nothing is standing. Go read something and raise what you find, or finish here.');
@@ -590,7 +593,7 @@ function toggleAuto(){ if(auto()){ act('auto',{on:false}); return; }
   document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:#2b2440;border-color:#6b5a9e">🤖</div>
     <div><div class="nm">Auto</div><div class="tg3">sit back and watch</div></div></div>
-   <div class="bl" style="margin-top:12px"><b>SnarkGirl plays your turns.</b> She picks fights, argues, tests things for real and signs, using your AP and your items. Everything she does in your seat is marked 🤖, and Finish shows you what she signed before you post.</div>
+   <div class="bl" style="margin-top:12px"><b>SnarkGirl plays your turns.</b> She weighs in, looks things up, tests them for real, signs, and banishes what is not worth your time, using your AP and your items. Everything she does in your seat is marked 🤖, and Finish shows you what she signed before you post.</div>
    <div class="bl" style="margin-top:9px"><b>She will not</b> finish the delve, post a review, file anything, or touch a shared or live system. Tests run the PR author’s code on this machine, in a throwaway copy.</div>
    <div class="bl" style="margin-top:9px;color:var(--dim)">It stays on until you turn it off, or until the delve is over: the last stand, or nothing left to fight.</div>
    <div style="display:flex;gap:7px;margin-top:14px">
@@ -623,8 +626,8 @@ const LINES=[
  {ic:'🧩',t:'What happens when…',h:'Push an edge case at it.'},
  {ic:'🔗',t:'This also touches…',h:'Connect it to another room. Only you can.'},
  {ic:'📐',t:'The contract says…',h:'Hold it against its own docs or tests.'},
- {ic:'🙅',t:'Actually, I think it’s fine because…',h:'Argue the DEFENCE. If you are right, it flees.'}];
-function openAttack(id,opening){ const m=mon(id); if(!m) return;
+ {ic:'🙅',t:'Actually, I think it’s fine because…',h:'If you are right, it flees.'}];
+function openWeigh(id){ const m=mon(id); if(!m) return;
   const col=alive(m)?SEV[m.sev]:'#8a8a8a';
   document.getElementById('sheet').innerHTML=`
    <div class="h"><div class="av" style="background:${col}1a;border-color:${col}55">👾</div>
@@ -635,31 +638,30 @@ function openAttack(id,opening){ const m=mon(id); if(!m) return;
    <div class="mbody"><b>Why it is here</b><p>${esc(m.why)}</p></div>
    <div class="mev">${esc(m.ev)}</div><div class="mfile">▣ ${esc(m.file)}${m.no?':'+m.no:''}</div>
    <div class="exh"><div class="exhl">The exchange so far</div>${bouts(m,col)||'<div class="bl" style="margin:0">Nothing has been said to it yet.</div>'}</div>
-   <div class="exhl" style="margin-top:14px">${opening?'How do you open?':'Your move'}</div>
+   <div class="exhl" style="margin-top:14px">What do you think?</div>
    <div class="atklines">${LINES.map((l,i)=>`<button class="atk" onclick="pickLine(${i})"><span>${l.ic}</span><b>${l.t}</b></button>`).join('')}</div>
    <textarea id="atk" class="atkbox" placeholder="…say it in your own words."></textarea>
-   <div class="hintline">It answers in the author’s voice and argues honestly. ${me().hp===undefined?'If its defence holds, it <b>flees</b>, and you lose nothing.':`Win or lose, it <b>hits back for ${BITE[m.sev]} HP</b>, and you have ${me().hp}. Only a kill drops something to heal with.`}${opening?' <b>This ends your turn.</b> You get your answer before your next one, and the party may join in.':''}</div>
+   <div class="hintline">For it or against it, both help. SnarkGirl checks what you said against the code and answers, and the party hears it too. It costs you no HP, and you can go on with your turn.</div>
    <div style="display:flex;gap:7px;margin-top:10px">
-    <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="sendAttack(${id},${!!opening})">${opening?'Engage · 2 AP':'Press it · 1 AP'}</button>
-    <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">back off</button></div>`;
+    <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="sendWeigh(${id})">Say it · 1 AP</button>
+    <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">never mind</button></div>`;
   ov.classList.add('on'); setTimeout(()=>document.getElementById('atk').focus(),60); }
+function openLook(id){ const m=mon(id); document.getElementById('sheet').innerHTML=`
+   <div class="h"><div class="av" style="background:#14283a;border-color:#2f5a86">📖</div>
+    <div><div class="nm" style="color:#8fc7ff">Look it up</div><div class="tg3">${esc(m.name)} · 1 AP</div></div></div>
+   <div class="bl" style="margin-top:10px">${esc(m.ttl)}</div>
+   <textarea id="how" class="atkbox" placeholder="Leave it to SnarkGirl, or say what to look up: is this method safe to call twice?"></textarea>
+   <div class="hintline">She finds the official docs for the version this repo uses, and puts the page and the sentence on the card. It is not a verdict yet: the docs say how it is meant to work, and a test shows what it does. You can go on with your turn while she reads.</div>
+   <div style="display:flex;gap:7px;margin-top:10px">
+    <button class="cl" style="margin:0;background:#8fc7ff;color:#0b1a2b;border:0;font-weight:700" onclick="const h=document.getElementById('how').value.trim();closeSheet();act('lookup',{monster:${id},how:h})">Look it up · 1 AP</button>
+    <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">never mind</button></div>`;
+  ov.classList.add('on'); setTimeout(()=>document.getElementById('how').focus(),60); }
 function pickLine(i){ const t=document.getElementById('atk'); t.value=LINES[i].t.replace(/…$/,' ');
   document.getElementById('atk').focus(); }
-async function sendAttack(id,opening){ const v=document.getElementById('atk').value.trim();
-  if(!v){T('Say something to it.');return}
-  if(await act(opening?'engage':'strike',{monster:id,claim:v})) closeSheet(); }
+async function sendWeigh(id){ const v=document.getElementById('atk').value.trim();
+  if(!v){T('Say what you think first.');return}
+  if(await act('weigh',{monster:id,claim:v})) closeSheet(); }
 function askAbout(id){ const m=mon(id); qi.value='About '+m.name+' — '; pane('banter'); qi.focus(); }
-function askHelp(id){ const m=mon(id);
-  document.getElementById('sheet').innerHTML=`
-   <div class="h"><div class="av" style="background:#17323a;border-color:var(--cy)">🙋</div>
-    <div><div class="nm" style="color:var(--cy)">Call for help</div>
-    <div class="tg3">against ${esc(m.name)} · 1 AP · they answer on their own turn</div></div></div>
-   <div style="margin-top:14px">${crewOf().filter(p=>!isDown(p)).map(p=>
-     `<button class="pick" onclick="act('help',{monster:${id},to:'${p.id}'});closeSheet()">
-      <span class="pi">${p.ic}</span><span class="pb"><b style="color:${p.col}">${p.n}</b><i>${esc(p.blurb)}</i></span>
-      <span class="pap">⚡${p.ap} ${hearts(p)}</span></button>`).join('')}</div>
-   <button class="cl" onclick="closeSheet()">never mind</button>`;
-  ov.classList.add('on'); }
 function callPanel(id){ const m=mon(id); const s=signersOf(id);
   const up=crewOf().filter(p=>!isDown(p)), by=!s[m.by]&&isDown(P()[m.by]) ? ((up.find(p=>s[p.id])||up[0]||{}).id) : m.by;   // somebody stands in for them
   const need=[...new Set([m.by==='sg'?(crewOf().find(p=>s[p.id])||{id:up.length?'any':''}).id:by,'hand','sg'].filter(Boolean))];
@@ -700,6 +702,19 @@ function sendRun(){ const c=document.getElementById('runbox').value.trim();
   if(!c){ T('Type a command first.'); return; } closeSheet(); act('run',{cmd:c}); }
 /* ===================== the ending ===================== */
 let FIN=null;
+/* What she would do. It never ticks anything by itself, and it goes quiet when the finding has changed since. */
+const adviceOn = ref => { const a=(S.advice||{})[ref]; if(!a) return null;
+  if(String(ref)[0]==='c') return a;
+  const m=mon(ref); return a.on===(cornered(m)?'cornered':alive(m)?'up':m.st) ? a : null; };
+const adv = ref => { const a=adviceOn(ref); return !a||a.v==='yours' ? '' :
+  `<span class="adv ${a.v}"><b>🕯️ ${a.v==='keep'?'Definitely keep':'Leave it out'}</b> ${esc(a.why)}</span>`; };
+function adviceBar(refs){ const n=v=>refs.filter(r=>(adviceOn(r)||{}).v===v).length, k=n('keep'), s=n('skip');
+  if(!refs.length) return '';
+  if(k+s) return `<div class="advb"><span>🕯️ SnarkGirl would keep ${k} and leave out ${s}.${refs.length>k+s?' No mark means it is your call.':''}</span><button class="tg" onclick="herPicks()">Tick it her way</button></div>`;
+  return refs.some(adviceOn)||S.status!=='open' ? '' : `<div class="advb"><span>🕯️ SnarkGirl has not said what she would keep.</span><button class="tg" onclick="askPicks()">Ask her</button></div>`; }
+function herPicks(){ document.querySelectorAll('.fpick input[data-ref]').forEach(i=>{ const a=adviceOn(i.dataset.ref); if(!a||a.v==='yours') return;
+    if(i.checked!==(a.v==='keep')){ i.checked=!i.checked; i.onchange(); } }); }
+function askPicks(){ closeSheet(); act('say',{to:['sg'],text:'Before I finish, which ones would you definitely keep in the review, and which would you leave out?'}); }
 async function send1(url,body){ try{
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const x=await r.json(); if(x.error) throw new Error(x.error); return x;
@@ -711,9 +726,9 @@ async function openFinish(){
   (S.monsters||[]).forEach(m=>{ if((verdictOf(m)||{}).v==='banished') return; if(m.st==='slain') g.slain.push(m); else if(m.st==='fled'){ if(!FP().some(c=>c.id===m.chest)) g.fled.push(m); }
     else (cornered(m)?g.corn:g.up).push(m); });
   FIN={picks:new Set([...[...g.slain,...g.fled].map(m=>m.id),...FP().map(c=>'c'+c.id)]),tab:'review',busy:false};
-  const row=m=>`<label class="fr"><input type="checkbox" ${FIN.picks.has(m.id)?'checked':''}
+  const row=m=>`<label class="fr"><input type="checkbox" data-ref="${m.id}" ${FIN.picks.has(m.id)?'checked':''}
       onchange="this.checked?FIN.picks.add(${m.id}):FIN.picks.delete(${m.id});preview()">
-    <span>${m.st==='fled'?'':`<b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> `}${esc(m.ttl)}${m.st!=='fled'&&signersOf(m.id).hand==='auto'?' <span class="autot">🤖 signed on auto, have a look</span>':''}<span class="dbt" id="dbt${m.id}"></span></span></label>`;
+    <span>${m.st==='fled'?'':`<b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> `}${esc(m.ttl)}${m.st!=='fled'&&signersOf(m.id).hand==='auto'?' <span class="autot">🤖 signed on auto, have a look</span>':''}${adv(m.id)}<span class="dbt" id="dbt${m.id}"></span></span></label>`;
   const part=(t,ms,h)=>ms.length?`<div class="exhl">${t} (${ms.length})</div><div class="hintline" style="margin:0 0 4px">${h}</div>${ms.map(row).join('')}`:'';
   const d=dark(), posted=S.ending&&S.ending.url;
   document.getElementById('sheet').innerHTML=`<div class="fin">
@@ -721,13 +736,14 @@ async function openFinish(){
     <div><div class="nm" style="color:var(--gold)">Finish the delve</div>
     <div class="tg3">pick what goes in the review, read it, then save it or post it</div></div></div>
    <div class="fcols"><div class="fpick">
+     ${adviceBar([...g.slain,...g.corn,...g.up,...g.fled].map(m=>String(m.id)).concat(FP().map(c=>'c'+c.id)))}
      ${part('💀 Confirmed',g.slain,'Signed by everyone. These are findings.')}
      ${part('⚖️ Cornered',g.corn,'Not everyone signed. Off unless you add them, and then they go in as questions.')}
      ${part('👾 Still standing',g.up,'Nobody settled these. Off unless you want to ask.')}
      ${part('🌫️ Checked and cleared',g.fled,'Not bugs. The review lists what was checked, and why it is fine.')}
      ${FP().length?`<div class="exhl">👻 False positives caught (${FP().length})</div><div class="hintline" style="margin:0 0 4px">Other reviews that were wrong. The review tells the author there is nothing to fix.</div>
-       ${FP().map(c=>`<label class="fr"><input type="checkbox" checked onchange="this.checked?FIN.picks.add('c${c.id}'):FIN.picks.delete('c${c.id}');preview()">
-        <span><b>${esc(c.who)}</b> on ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}<span class="chq">${esc(c.said[0].text.slice(0,160))}</span></span></label>`).join('')}`:''}
+       ${FP().map(c=>`<label class="fr"><input type="checkbox" data-ref="c${c.id}" checked onchange="this.checked?FIN.picks.add('c${c.id}'):FIN.picks.delete('c${c.id}');preview()">
+        <span><b>${esc(c.who)}</b> on ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}<span class="chq">${esc(c.said[0].text.slice(0,160))}</span>${adv('c'+c.id)}</span></label>`).join('')}`:''}
      ${!g.slain.length&&!g.corn.length&&!g.up.length?'<div class="hintline">No findings. The review will say what was checked.</div>':''}
      ${d.length?`<div class="hintline">🌑 ${d.length} file${d.length>1?'s':''} nobody entered. The review names ${d.length>1?'them':'it'}.</div>`:''}
      ${chests().some(canResolve)?`<button class="replay" style="margin-top:10px" onclick="openResolve()">✅ ${chests().filter(canResolve).length} settled. Resolve on GitHub…</button>`:''}
@@ -959,7 +975,7 @@ async function playBeat(e){
   if(e.beat==='down'){ beep('kill'); shake(); T(e.who==='hand'?'💔 You are out of HP.':`💔 ${nameOf(e.who).n} is down.`); await sleep(1200); return; }
   // a hit is a flinch, not a cutscene - and nothing interrupts someone typing
   if(e.beat==='hit' || composing()){ beep(e.beat); if(e.beat!=='flee') shake();
-    T(e.beat==='hit' ? `${nameOf(e.who).n} hits ${m.name} for ${e.dmg}${e.bite?`, and takes ${e.bite}`:''}` : `${m.name}: ${stLabel(m)}`);
+    T(e.beat==='hit' ? `${e.by==='hand'?'Your 2 cents hit':nameOf(e.who).n+' hits'} ${m.name} for ${e.dmg}${e.bite?`, and takes ${e.bite}`:''}` : `${m.name}: ${stLabel(m)}`);
     await sleep(500); return; }
   const kind=e.beat;
   fx.classList.add('on'); fx.innerHTML=`<div class="vig ${kind}"></div>`;
