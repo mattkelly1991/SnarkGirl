@@ -75,7 +75,7 @@ class Rules(unittest.TestCase):
     def cornered(self):
         st = table()
         do(st, 'weigh', monster=1)
-        B.damage(st, 1, 2, 'delver', 'boom', 'ow')
+        B.damage(st, 1, 2, 'delver', '`x` is null', 'ow', back=1)
         st['turn'] = 'hand'
         return st
 
@@ -88,9 +88,9 @@ class Rules(unittest.TestCase):
         do(st, 'weigh', monster=1, claim='the caller holds the lock, so it is fine')      # a cornered one, and in its favour
         self.assertEqual((st['turn'], B.hand(st)['ap'], st['eng']), ('hand', ap - 2, {}))
         hp = B.hand(st)['hp']
-        B.damage(st, 2, 1, 'hand', defence='fair')
+        B.damage(st, 2, 1, 'hand', defence='guarded at Foo.cs:12', back=3)
         B.flee(st, 1, 'sg', 'the caller holds the lock')
-        self.assertEqual((B.hand(st)['hp'], B.unanswered(st)), (hp, []), 'an opinion costs no HP')
+        self.assertEqual((B.hand(st)['hp'], B.unanswered(st)), (hp - 1, []), 'one at most, however good the answer')
         B.hand(st)['ap'] = 0
         self.refused('Not enough AP', do, st, 'weigh', monster=2)
 
@@ -222,9 +222,9 @@ class Rules(unittest.TestCase):
         do(st, 'weigh', monster=1)
         st['turn'] = 'hand'
         self.refused('owes the Hand', B.hand_back, st)
-        B.damage(st, 1, 1, 'delver', 'mine', 'no')
+        B.damage(st, 1, 1, 'delver', 'mine', 'no', back=0)
         self.assertIsNone(st['bouts']['1'][0]['defence'], 'a teammate must not take the reply')
-        B.damage(st, 1, 0, 'hand', defence='it is clamped')
+        B.damage(st, 1, 0, 'hand', defence='it is clamped', back=0)
         self.assertEqual(st['bouts']['1'][0]['defence'], 'it is clamped')
         self.assertEqual((st['log'][-1]['who'], st['log'][-1]['text']), ('sg', 'it is clamped'), 'she says it, not the Hand')
         back(st)
@@ -386,7 +386,7 @@ class Auto(unittest.TestCase):
         B.play(st, 'weigh', monster=1, claim='hm?')
         self.assertTrue(st['log'][-1]['auto'])
         self.assertEqual((st['turn'], B.hand(st)['ap']), ('hand', 4))
-        B.damage(st, 1, 2, 'hand', defence='fine')
+        B.damage(st, 1, 2, 'hand', defence='fine', back=0)
         B.play(st, 'endturn')
         self.refused('not your turn', B.play, st, 'endturn')
         back(st)
@@ -429,10 +429,10 @@ class HitPoints(unittest.TestCase):
     def test_fighting_hurts_whoever_does_it_and_only_a_kill_pays(self):
         st = table(sev='med')
         do(st, 'weigh', monster=1)
-        B.damage(st, 1, 0, 'hand', defence='it is guarded')
-        self.assertEqual((self.hp(st, 'hand'), st['bouts']['1'][0]['bite']), (8, 0), 'the Hand is not the one fighting')
-        B.damage(st, 1, 2, 'ranger', 'boom')
-        self.assertEqual((self.hp(st, 'ranger'), self.hp(st, 'oracle')), (5, 5))
+        B.damage(st, 1, 0, 'hand', defence='it is guarded', back=0)
+        self.assertEqual((self.hp(st, 'hand'), st['bouts']['1'][0]['bite']), (8, 0), 'a weak answer hurts nobody')
+        B.damage(st, 1, 2, 'ranger', '`x` is null', 'line 12 guards it', back=3)
+        self.assertEqual((self.hp(st, 'ranger'), self.hp(st, 'oracle')), (4, 5))
         for w in ('oracle', 'sg'):
             B.sign(st, 1, w)
         st['turn'] = 'hand'
@@ -466,7 +466,7 @@ class HitPoints(unittest.TestCase):
             st['turn'] = 'hand'
             do(st, 'endturn')
             self.assertEqual(self.hp(st, 'oracle'), want)
-        B.damage(st, 1, 0, 'delver', 'what about this?', 'no')
+        B.damage(st, 1, 0, 'delver', 'what about this?', 'no', back=0)
         st['turn'] = 'hand'
         do(st, 'endturn')
         self.assertEqual(self.hp(st, 'oracle'), 3, 'somebody dealt with it')
@@ -500,7 +500,7 @@ class HitPoints(unittest.TestCase):
         B.member(st, 'hand')['hp'] = 1
         do(st, 'weigh', monster=1)
         st['items'] = {'p': {'n': 'Tonic', 'kind': 'potion', 'hp': 2}}
-        B.damage(st, 1, 2, 'hand', defence='fair')
+        B.damage(st, 1, 2, 'hand', defence='fair', back=0)
         B.hurt(st, 'hand', 1, st['monsters'][1])
         self.assertTrue(B.last_stand(st))
         self.assertIn('last stand', st['log'][-1]['text'])
@@ -532,7 +532,7 @@ class HitPoints(unittest.TestCase):
         for p in st['party']:
             del p['hp'], p['hpmax']
         do(st, 'weigh', monster=1)
-        B.damage(st, 1, 2, 'hand', defence='fair')
+        B.damage(st, 1, 2, 'hand', defence='fair', back=0)
         st['round'] += 9
         B.prowl(st)
         self.assertFalse(B.last_stand(st))
@@ -694,7 +694,7 @@ class HerLook(unittest.TestCase):
         do(st, 'endturn')
         for who in ('oracle', 'ranger', 'delver'):
             B.read(st, who, ['Foo.cs'])
-        B.damage(st, 1, 0, 'delver', 'what if?', 'no')            # in a fight
+        B.damage(st, 1, 0, 'delver', 'what if?', 'no', back=0)            # in a fight
         B.look(st)
         self.assertEqual([(p['id'], f) for p, f in B.empty_handed(st)], [('ranger', [F])])
         self.refused('not yours to raise', B.add_monster, st, monster(by='sg', file='Dark.cs'))
@@ -725,7 +725,7 @@ class HerLook(unittest.TestCase):
 
     def test_a_spectre(self):
         st, m = self.looking('ranger', sev='med')
-        B.damage(st, 2, 0, 'ranger', 'it is guarded', 'is it?')
+        B.damage(st, 2, 0, 'ranger', 'it is guarded', 'see `x`', back=2)
         st['round'] += 5
         B.prowl(st)
         self.assertEqual((B.member(st, 'ranger')['hp'], m['caught']['hp']), (2, 3), 'it goes on hunting them, not the player')
@@ -757,7 +757,7 @@ class HerLook(unittest.TestCase):
         st, m = self.looking('ranger', sev='med')
         B.huddle(st)
         self.refused('Somebody else has to prove it', B.damage, st, 2, 1, 'sg', 'I am right')
-        B.damage(st, 2, 2, 'oracle', 'it really leaks')
+        B.damage(st, 2, 2, 'oracle', 'it really leaks, see `x`')
         B.sign(st, 2, 'sg')
         st['turn'] = 'hand'
         do(st, 'call', monster=2)
@@ -819,8 +819,8 @@ class Testing(unittest.TestCase):
 
     def test_withdrawn_evidence_gives_back_exactly_what_it_took(self):
         st = table(hp=3)
-        B.damage(st, 1, 2, 'ranger', 'expired uploads')
-        B.damage(st, 1, 5, 'oracle', 'and this')                      # only 1 HP was left to take
+        B.damage(st, 1, 2, 'ranger', 'expired uploads, line 4')
+        B.damage(st, 1, 3, 'oracle', 'and `this`')                      # only 1 HP was left to take
         B.sign(st, 1, 'sg')
         self.refused('2 exchanges', B.retract, st, 1, 3, 'x')
         B.retract(st, 1, 2, 'it does not hold')
@@ -828,7 +828,7 @@ class Testing(unittest.TestCase):
         self.refused('already withdrawn', B.retract, st, 1, 2, 'again')
         B.retract(st, 1, 1, 'nor this')
         self.assertEqual((st['monsters'][0]['hp'], st['monsters'][0]['st']), (3, 'lurking'))
-        self.assertIn('withdrawn:** expired uploads (nor this)', ending.report(st))
+        self.assertIn('withdrawn:** expired uploads, line 4 (nor this)', ending.report(st))
         self.assertNotIn('expired uploads', json.dumps(ending.review(st, picks=[1])))
         st = self.asked()
         B.damage(st, 1, 1, 'ranger', 'weak')
@@ -1190,7 +1190,7 @@ class Amend(unittest.TestCase):
         B.take(st, 1, 'ranger', 'refute', 'x')
         # saved before takes were checked on the way in
         st['monsters'][0]['takes'][0]['text'] = 'a retry fixes it, unlike Premature Decanter or #2, see PR #2'
-        B.damage(st, 1, 2, 'delver', 'it always fails', 'hm')
+        B.damage(st, 1, 2, 'delver', 'it always fails, `x`', 'hm', back=0)
         return st
 
     def test_the_review_uses_the_new_words_and_only_the_file_keeps_the_old(self):
@@ -1795,7 +1795,7 @@ class Heroes(Home):
         st = table()
         do(st, 'auto', on=True)
         B.play(st, 'weigh', monster=1, claim='hm?')
-        B.damage(st, 1, 2, 'hand', defence='fair')
+        B.damage(st, 1, 2, 'hand', defence='fair', back=0)
         B.play(st, 'endturn')
         st['turn'], st['monsters'][0]['tests'] = 'hand', [{'verdict': 'real'}]
         st['actions'].append({'id': 9, 'kind': 'test', 'monster': 1, 'auto': True})
@@ -1912,7 +1912,7 @@ class Plain(unittest.TestCase):
         talk(st)
         bad = 'Trickster found it'
         for fn in (lambda: B.take(st, 1, 'ranger', 'back', bad), lambda: B.damage(st, 1, 1, 'ranger', bad),
-                   lambda: B.damage(st, 1, 1, 'ranger', 'x', 'the card is cornered'), lambda: B.tested(st, 1, 'real', bad, out='x')):
+                   lambda: B.damage(st, 1, 1, 'ranger', 'x', 'the card is cornered', back=0), lambda: B.tested(st, 1, 'real', bad, out='x')):
             before = json.dumps(st)
             self.refused('Say it without', fn)
             self.assertEqual(json.dumps(st), before)
@@ -2308,6 +2308,120 @@ class Jobs(Home):
         jobs.told(back[0])
         self.assertEqual(crew.next_back(self.sid, []), ([], []))
         self.assertEqual(len(crew.collect(self.sid, [])), 2, 'and all of it can be read again')
+
+
+class Foes(Home):
+    refused = Rules.refused
+
+    def board(self, **kw):
+        st = table(sev='med', hp=3, **kw)
+        B.speak(st, 1, 'Foo.cs:12 checks it first')
+        return st
+
+    def test_an_argument_is_worth_what_it_shows(self):
+        st = table(sev='high', hp=3)
+        hp = lambda w: B.member(st, w)['hp']
+        self.refused('Score its answer too', B.damage, st, 1, 1, 'ranger', 'hm', 'no')
+        self.refused('0 to 3', B.damage, st, 1, 4, 'ranger', '`x`')
+        self.refused('0 to 3', B.damage, st, 1, -1, 'ranger', '`x`')
+        self.refused('That attack does not point', B.damage, st, 1, 2, 'ranger', 'trust me')
+        self.refused('That defence does not point', B.damage, st, 1, 1, 'ranger', 'hm', 'trust me', back=2)
+        self.assertEqual(st['bouts'], {}, 'nothing half done')
+        was = hp('ranger')
+        B.damage(st, 1, 0, 'ranger', 'I feel it is wrong', 'line 12 guards it', back=3)
+        self.assertEqual((hp('ranger'), st['monsters'][0]['hp']), (was - 3, 3))
+        B.damage(st, 1, 2, 'ranger', 'Foo.cs:14 skips that', 'it is on purpose', back=0)
+        self.assertEqual((hp('ranger'), st['monsters'][0]['hp']), (was - 3, 1), 'a critical one that argues badly does nothing')
+
+    def test_the_player_loses_one_at_most_and_never_the_last(self):
+        st = table(hp=3)
+        for was, now in ((5, 4), (1, 1)):
+            B.hand(st)['hp'], st['turn'], B.hand(st)['ap'] = was, 'hand', 3
+            do(st, 'weigh', monster=1)
+            B.damage(st, 1, 0, 'hand', defence='line 12 guards it', back=3)
+            self.assertEqual(B.hand(st)['hp'], now)
+
+    def test_it_answers_the_player_in_its_own_name(self):
+        st = table(hp=3)
+        do(st, 'weigh', monster=1)
+        B.speak(st, 1, 'line 12 guards it')
+        self.assertEqual([m['id'] for m in B.unanswered(st)], [1], 'not before it is scored')
+        B.damage(st, 1, 1, 'hand', back=2)
+        self.assertEqual((st['log'][-1]['who'], st['bouts']['1'][0]['defence']), ('foe', 'line 12 guards it'))
+
+    def test_its_case_has_to_be_answered_and_is_used_once(self):
+        st = self.board()
+        self.assertEqual(st['log'][-1]['who'], 'foe')
+        self.assertEqual(st['monsters'][0]['hp'], 3, 'talking decides nothing')
+        st['turn'], st['phase'] = 'party', None
+        self.refused('Nobody has answered the case for', B.hand_back, st)
+        self.refused('Score its answer', B.damage, st, 1, 1, 'oracle', 'that check is skipped')
+        B.damage(st, 1, 1, 'oracle', 'that check is skipped', back=2)
+        self.assertEqual(st['bouts']['1'][0]['defence'], 'Foo.cs:12 checks it first')
+        self.assertEqual(B.unfought(st), [])
+        B.damage(st, 1, 1, 'ranger', 'and it is slow')
+        self.assertEqual(st['bouts']['1'][1]['defence'], '')
+        st = self.board()
+        B.amend(st, 1, 'narrower', ttl='breaks on Tuesdays')
+        self.assertNotIn('voice', st['monsters'][0], 'it answered the old words')
+
+    def test_it_may_give_up_but_that_is_not_a_kill(self):
+        st = table(sev='med', hp=3)
+        do(st, 'weigh', monster=1)
+        B.speak(st, 1, 'nothing guards it', gives_up=True)
+        self.assertTrue(B.cornered(st['monsters'][0]))
+        self.assertEqual((B.unanswered(st), B.unfought(st)), ([], []))
+        self.refused('not signed by', B.slay, st, 1, 'sg')
+        self.refused('Say it without', B.speak, table(), 1, 'the Ranger is wrong')
+
+    def test_who_gets_a_voice_and_whose_account_pays(self):
+        st = table(sev='low')
+        self.assertFalse(B.deserves_voice(st, st['monsters'][0]))
+        st['monsters'][0]['takes'] = [{'who': 'ranger', 'stance': 'refute', 'text': 'no'}]
+        self.assertTrue(B.deserves_voice(st, st['monsters'][0]))
+        m = table(sev='med')['monsters'][0]
+        self.assertTrue(B.deserves_voice(st, m))
+        for k in ('voice', 'mute', 'waking', 'hand'):
+            self.assertFalse(B.deserves_voice(st, dict(m, **{k: 1})), k)
+        pool = [{'model': x} for x in ('claude-x', 'gpt-x', 'bridge/opus')]
+        st['tavern'] = {'pools': {'quick': [{'model': 'tiny'}], 'legendary': pool}}
+        for mine, want in (('claude-x', 'gpt-x'), ('gpt-x', 'claude-x'), ('bridge/opus', 'bridge/opus'), ('tiny', 'tiny'), ('elsewhere', 'elsewhere'), (None, '')):
+            B.member(st, 'oracle')['model'] = mine
+            self.assertEqual(crew.opponent(st, m)['model'], want, mine)
+
+    def test_the_finder_must_reply_and_the_others_hear_it(self):
+        st = self.board()
+        st['pr']['worktree'], st['phase'] = '/x', 'huddle'
+        say = lambda w: crew.brief(st, B.member(st, w), 'go', True)
+        self.assertIn('you have to reply', say('oracle'))
+        self.assertNotIn('you have to reply', say('ranger'))
+        self.assertIn('Foo.cs:12 checks it first', say('ranger'))
+        B.member(st, 'oracle')['hp'] = 0
+        self.assertIn('you have to reply', say('ranger'), 'somebody has to')
+
+    def test_an_agent_plays_it(self):
+        sid = self.put()
+        path = delve.board_path(sid)
+        with B.transaction(path) as st:
+            st['pr']['worktree'] = self.dir
+            st['monsters'][0].update(st='lurking', hp=3, max=3, waking=1)
+        said, seen = [], []
+        fake = lambda p, prompt, s, again, f: (seen.append((prompt, again)), ([sys.executable, '-c', 'print(%r)' % said.pop(0)], None))[1]
+        with mock.patch.object(crew, 'talk', fake):
+            said[:] = ['{"case": "the Ranger is wrong"}', 'so: {"gives_up": false, "case": "line 12 guards it"}']
+            crew.foe(sid, 1)
+            m = B.load(path)['monsters'][0]
+            self.assertEqual((m['voice']['case'], 'waking' in m, len(seen)), ('line 12 guards it', False, 2))
+            self.assertNotIn('Oracle', seen[0][0], 'it is not told who found it')
+            self.assertTrue(seen[1][1], 'the same conversation')
+            with B.transaction(path) as st:
+                st['monsters'][0].pop('voice')
+                st['monsters'][0]['waking'] = 1
+            said[:] = ['no', 'still no']
+            with self.assertRaises(B.Refused):
+                crew.foe(sid, 1)
+            m = B.load(path)['monsters'][0]
+            self.assertEqual((m.get('mute'), 'waking' in m), (True, False), 'nobody waits for it forever')
 
 
 class Crew(Home):

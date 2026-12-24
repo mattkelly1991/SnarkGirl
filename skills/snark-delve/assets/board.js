@@ -35,7 +35,6 @@ const myTurn = () => S && S.turn === 'hand' && S.status === 'open' && !S.auto;
 const isDown = p => !!p && (!!p.home || p.hp !== undefined && p.hp <= 0);
 const crewOf = () => (S.party||[]).filter(p => p.id !== 'hand' && !p.home);
 const lastStand = () => isDown(me()) || (crewOf().length > 0 && crewOf().every(isDown));
-const BITE = {low:1, med:2, high:3};
 const hearts = p => p.hp===undefined ? '' : `<span class="hearts ${p.hp<=p.hpmax/3?'low':''}" title="${p.hp} of ${p.hpmax} HP">♥ <b>${p.hp}</b>/${p.hpmax}</span>`;
 const boutsOf = id => (S.bouts||{})[String(id)] || [];
 const signersOf = id => (S.sign||{})[String(id)] || {};
@@ -313,7 +312,7 @@ function anno(){
        <span style="opacity:.6">· click to expand</span></div>
       <div class="body"><div class="why">${esc(m.why)}</div><div class="ev">${esc(m.ev)}</div>
       ${m.cleared?`<div class="why">🌫️ ${esc(m.cleared)}</div>`:''}
-      ${m.later?`<div class="why amd">⏭️ ${m.later.v==='fixed'?`Fixed later, in #${m.later.pr}`:'Still there at the top of the stack'}: ${esc(m.later.why)}</div>`:''}${amended(m)}${tests(m)}${takes(m)}${bouts(m,col)}
+      ${m.later?`<div class="why amd">⏭️ ${m.later.v==='fixed'?`Fixed later, in #${m.later.pr}`:'Still there at the top of the stack'}: ${esc(m.later.why)}</div>`:''}${amended(m)}${voice(m)}${tests(m)}${takes(m)}${bouts(m,col)}
       <div class="btns">${btns(m)}</div></div>`;
     host.appendChild(d);
     const ln=document.getElementById('L'+m.line);
@@ -327,6 +326,7 @@ function bouts(m,col){ const h=boutsOf(m.id); if(!h.length) return '';
     return `<div class="bt ${b.by==='hand'?'you':'party'}" ${b.claim?'':'hidden'}><b style="color:${who.col}">${who.ic} ${who.n}</b> ${esc(b.claim)}</div>
      ${b.defence===''?'':b.defence?`<div class="bt mon" style="border-color:${col}55"><b style="color:${col}">👾 ${esc(m.name)}</b> ${esc(b.defence)}
        <span class="res ${b.dmg>0?'hit':'miss'}">${b.dmg>0?'−'+b.dmg+' HP':'held'}</span>${b.bite?`<span class="res bit" title="What this exchange cost ${b.by==='hand'?'you':who.n}">hit back −${b.bite} ♥</span>`:''}</div>`
+      :b.draft?`<div class="bt mon" style="border-color:${col}55"><b style="color:${col}">👾 ${esc(m.name)}</b> ${esc(b.draft)} <span class="res miss">SnarkGirl is weighing it</span></div>`
       :`<div class="bt pend2">👾 composing an answer…</div>`}`; }).join('')+`</div>`; }
 /* Every button that spends a turn is built here, so "not now" looks the same
    everywhere: greyed out, with the reason on hover. The server still decides. */
@@ -359,6 +359,10 @@ const TV2 = {real:['It happened','#ff8f8f'],false:['It did not happen','#7ddb8f'
 const lookOn = m => (S.open||[]).find(o=>o.kind==='lookup'&&String(o.monster)===String(m.id));
 const LV2 = {backs:['The docs back it up','#8fc7ff'],against:['The docs say otherwise','#ff8f8f'],silent:['The docs do not say','#e8b44a']};
 const srcLink = u => !u ? '' : /^https?:\/\/[^\s<>]+$/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${esc(u.replace(/^https?:\/\/(www\.)?/,'').slice(0,70))}</a>` : `<code>${esc(u)}</code>`;
+/* What an agent of its own had to say for the code. Once it is answered, the exchange shows it instead. */
+const waking = m => alive(m) && m.waking && Date.now()/1000-m.waking < 420;
+const voice = m => waking(m) ? `<div class="judging" role="status">${ring('👾')}<div><b>Working on its defence</b> ${clock(m.waking)}</div></div>`
+  : m.voice&&(m.voice.gives_up||!m.voice.used) ? `<div class="tst" style="--c:${m.voice.gives_up?'#9b90b4':SEV[m.sev]}"><b>${m.voice.gives_up?'🏳️ It gives up.':'👾 In its defence:'}</b> ${esc(m.voice.case)}</div>` : '';
 const looks = m => { const o=lookOn(m);
   return (m.looks||[]).map(d=>`<div class="tst" style="--c:${LV2[d.verdict][1]}"><b>📖 ${LV2[d.verdict][0]}</b> ${esc(d.what)}
       ${d.quote?`<blockquote>${esc(d.quote)}</blockquote>`:''}${d.src?`<div class="srcl">${srcLink(d.src)}</div>`:''}</div>`).join('')
@@ -407,6 +411,7 @@ function board(){
       ${m.hand?'<span class="chip" style="background:#3a2d15;color:#e8b44a">✋only you</span>':''}
       ${m.st==='slain'?`<span class="chip" style="background:#1d3326;color:#7ddb8f">💀 ${sg} signed</span>`:''}
       ${m.st==='fled'?'<span class="chip" style="background:#262033;color:#9b90b4">🌫️ fled</span>':''}${m.caught?`<span class="chip" style="background:#2b1a24;color:${spectre(m)?'#b9a6ff':'#ff7d92'}">${caughtBy(m)}</span>`:''}
+      ${waking(m)?`<span class="chip" style="background:#2a1a33;color:#d9a6ff">👾 building its case ${clock(m.waking)}</span>`:m.voice?`<span class="chip" style="background:#2a1a33;color:#d9a6ff">👾 ${m.voice.gives_up?'gave up':m.voice.used?'fought back':'has a defence'}</span>`:''}
       ${testOn(m)?`<span class="chip" style="background:#12302a;color:#7ddb8f">🧪 ${testOn(m).parked?'test parked':'testing '+clock(testOn(m).at)}</span>`:(m.tests||[]).length?`<span class="chip" style="background:#12302a;color:${TV2[m.tests.at(-1).verdict][1]}">🧪 ${TV2[m.tests.at(-1).verdict][0].toLowerCase()}</span>`:''}${lookOn(m)?`<span class="chip" style="background:#14283a;color:#8fc7ff">📖 ${lookOn(m).parked?'look-up parked':'looking it up '+clock(lookOn(m).at)}</span>`:(m.looks||[]).length?`<span class="chip" style="background:#14283a;color:#8fc7ff">📖 ${LV2[m.looks.at(-1).verdict][0].toLowerCase()}</span>`:''}${takeChips(m)}${vd?`<span class="vch d">SET ASIDE</span>`:''}</div>
       ${sel===m.id||cornered(m)||lastStand()&&alive(m)?`<div class="btns">${btns(m)}</div>`:''}</div>`; }).join('')
     + (chests().length?`<div class="exhl" style="margin:16px 0 6px">🧰 Old review comments (${chests().length})</div>${tally3()?`<div class="hintline" style="margin:0 0 6px">So far: ${tally3()}</div>`:''}`
@@ -466,7 +471,8 @@ function dlgR(){
   const L=(S.log||[]).concat(PEND), box=dlg;
   const follow = dlgR.stick!==false, at = box.scrollTop;      // scrolled up to read? Then stay there
   dlg.innerHTML = L.map(e=>{
-    const who = e.who==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : nameOf(e.who);
+    const foe = e.who==='foe' && mon(e.monster);
+    const who = e.who==='hand' ? {ic:'✋',n:'You',col:'#ff9f45'} : foe ? {ic:'👾',n:esc(foe.name),col:SEV[foe.sev]} : nameOf(e.who);
     const body = e.kind==='turn'
       ? `<div class="tx">${links(ticks(linkify(esc(e.one||e.text))))}</div>
          ${e.one&&e.text?`<div class="tx it">“${links(ticks(linkify(esc(e.text))))}”</div>`:''}`
@@ -637,11 +643,11 @@ function openWeigh(id){ const m=mon(id); if(!m) return;
      <div style="margin-top:6px;display:flex;gap:6px;align-items:center;justify-content:flex-end">${hpbar(m,70)}<b style="color:${col}">${m.hp}/${m.max}</b></div></div></div>
    <div class="mbody"><b>Why it is here</b><p>${esc(m.why)}</p></div>
    <div class="mev">${esc(m.ev)}</div><div class="mfile">▣ ${esc(m.file)}${m.no?':'+m.no:''}</div>
-   <div class="exh"><div class="exhl">The exchange so far</div>${bouts(m,col)||'<div class="bl" style="margin:0">Nothing has been said to it yet.</div>'}</div>
+   ${voice(m)}<div class="exh"><div class="exhl">The exchange so far</div>${bouts(m,col)||'<div class="bl" style="margin:0">Nothing has been said to it yet.</div>'}</div>
    <div class="exhl" style="margin-top:14px">What do you think?</div>
    <div class="atklines">${LINES.map((l,i)=>`<button class="atk" onclick="pickLine(${i})"><span>${l.ic}</span><b>${l.t}</b></button>`).join('')}</div>
    <textarea id="atk" class="atkbox" placeholder="…say it in your own words."></textarea>
-   <div class="hintline">For it or against it, both help. SnarkGirl checks what you said against the code and answers, and the party hears it too. It costs you no HP, and you can go on with your turn.</div>
+   <div class="hintline">For it or against it, both help. It answers back, SnarkGirl scores both sides on what they can show, and the party hears it too. ${me().hp>1?'A good answer costs you 1 HP, never more.':me().hp===undefined?'':'It cannot take your last HP.'} You can go on with your turn.</div>
    <div style="display:flex;gap:7px;margin-top:10px">
     <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="sendWeigh(${id})">Say it · 1 AP</button>
     <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">never mind</button></div>`;

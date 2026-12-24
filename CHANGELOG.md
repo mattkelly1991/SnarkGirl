@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.32.0] - 2026-12-23
+
+### Added
+
+- **Monsters fight back in The Delve.** A major or critical one, or any that a teammate
+  disputes, is played by an agent of its own that argues why the code is fine. It is
+  not told who found it, and it may give up. It runs on the same account as the
+  teammate who found it.
+
+### Changed
+
+- **Damage is how good the argument was**, on both sides, from 0 to 3. It used to
+  depend on severity. Nothing that points nowhere can score more than 1. Damage still
+  decides nothing about what is true.
+- Your 2 cents can cost you 1 HP when the answer is good. Never more, and never your
+  last one.
+
 ## [1.31.0] - 2026-12-23
 
 ### Changed

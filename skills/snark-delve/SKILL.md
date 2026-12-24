@@ -204,7 +204,7 @@ The party used to go one at a time, because going all at once killed the best pa
 
 #### 1. Scatter
 
-Launch the whole party **in one message, in parallel**. Each gets their entry from `dm.py who`, AP, the board as it stood at the start of the round, anything the Hand asked them, and nothing about what the others are doing. Ask each for the files they opened, and record them with `dm.py read <who> Foo.cs Bar.cs`: the review's coverage is counted from that, so only what they really read. **Post each teammate's report as soon as it is in, before you wait for the next one** (`add-monster`, `say`, `read`, `progress --done`). Holding them until everybody is back leaves the player looking at nothing for ten minutes, then buried. If somebody reports what is already up, do not add it again: let them say so in the huddle.
+Launch the whole party **in one message, in parallel**. Each gets their entry from `dm.py who`, AP, the board as it stood at the start of the round, anything the Hand asked them, and nothing about what the others are doing. Ask each for the files they opened, and record them with `dm.py read <who> Foo.cs Bar.cs`: the review's coverage is counted from that, so only what they really read. **Post each teammate's report as soon as it is in, before you wait for the next one** (`add-monster`, `say`, `read`, `progress --done`). Then run `python crew.py -s 1234 --rouse`, so that what matters starts [building its defence](#combat-is-an-argument) while the others are still out. Holding reports until everybody is back leaves the player looking at nothing for ten minutes, then buried. If somebody reports what is already up, do not add it again: let them say so in the huddle.
 
 #### 2. Your own look
 
@@ -217,7 +217,7 @@ When everyone is back, run `dm.py look`. It lists what each teammate **read this
 
 #### 3. Huddle
 
-Run `dm.py huddle`, then send **every teammate everything the others just found, and what you found, in parallel**. Continue the same agents so they keep what they have read; if the host cannot resume an agent, start a new one with its own scatter notes pasted in. Each one answers every finding that is not theirs:
+Run `dm.py huddle`, then send **every teammate everything the others just found, and what you found, in parallel**. Continue the same agents so they keep what they have read; if the host cannot resume an agent, start a new one with its own scatter notes pasted in. `crew.py` waits for monsters that are still preparing, then tells everyone what was said in defence, and the finder that they have to reply (`"answer"` in their JSON). Each one answers every finding that is not theirs:
 
 | Take | Means |
 |---|---|
@@ -266,7 +266,7 @@ The Hand starts at **5/5 AP**, gains **+1** when their turn ends, caps at 5, and
 
 | Action | Cost | |
 |---|---|---|
-| 🪙 **Add my 2 cents** | 1 AP | on anything standing, for or against, cornered or not; costs no HP, and the turn goes on |
+| 🪙 **Add my 2 cents** | 1 AP | on anything standing, for or against, cornered or not; a good answer costs them 1 HP, and the turn goes on |
 | 📖 **Look it up** | 1 AP | you find what the docs say; the turn goes on meanwhile |
 | 👾 Raise an issue | 1 AP | from any line via the gutter `+` |
 | 🔦 Scout a room | **free** | nobody pays to read the diff |
@@ -284,7 +284,7 @@ Turn ends when the user says so, hits 0 AP, or orders a test. **The Hand never h
 
 Finding things dries up after about three rounds. Arguing does not. HP is what turns that into an ending. Everyone has 5 to 8, shown on their portrait, and `board.py` does all the counting.
 
-- **Monsters hit back.** Every exchange costs the teammate who is fighting: 1 HP for a minor monster, 2 for a major one, 3 for a critical one. It costs the same whether the hit landed, the defence held, or it fled. The Hand's 2 cents cost no HP: they lose it only to monsters that were left alone.
+- **Monsters hit back, as hard as they argue.** Both sides of an exchange are [scored 0 to 3](#combat-is-an-argument), and that is the HP each takes off the other. The Hand's 2 cents cost at most 1, and never their last one.
 - **Only a kill pays.** It always drops something, and a healing draught worth what one exchange cost if you name nothing better. A monster that fled leaves the damage and no reward, unless it was a spectre (see [your own look](#2-your-own-look)).
 - **A monster nobody deals with for two rounds attacks.** It takes 1 HP from whoever found it (or missed it, if you did), or from the Hand if they are down, and nobody loses more than 2 that way in a round. A take, a hit, a proposed test or a test result counts as dealing with it. Cornered monsters and ones being tested stay put. `show` warns you who is about to be attacked.
 - **At 0 HP a teammate goes back to the tavern.** Everything they found stays. They cannot fight or be sent out again, but can still chat. Someone else signs for their monsters. If a report you are posting puts them down halfway, check the rest yourself and land it with `--by sg`.
@@ -420,17 +420,43 @@ A cornered monster needs **signatures** — the finder, the Hand, and SnarkGirl,
 
 **Not a dice roll with a health bar.** The user adds their 2 cents to any monster, whenever they like — openers are offered (*"Couldn't this cause…"*, *"What happens when…"*, *"This also touches…"*, *"The contract says…"*, *"Actually I think it's fine because…"*) or free text.
 
-**SnarkGirl answers in the author's voice and argues honestly** — the strongest real case for why the code is fine. Not a cackling boss; a steelman. The exchange persists on the monster card, so the review ends up containing *the reasoning*, not just verdicts.
+**Somebody else speaks for the code.** You used to write the defence and then judge it, which is grading your own homework. Now a major or critical monster, or any that a teammate refuted, is played by an agent of its own that makes the strongest honest case that the code is fine:
+
+```bash
+python crew.py -s 1234 --rouse          # everyone worth it, in the background; each case goes on the board by itself
+python crew.py -s 1234 --rouse 4        # this one, now: waits, and prints its answer
+```
+
+It is as strong as the finder's model, on the same account, and is not told who found it. **For the other minor ones you speak yourself**, in the author's voice: a steelman, not a cackling boss. Do the same if one could not be woken (`show` says so) or you have no `crew.py` here. The exchange stays on the card, so the review contains *the reasoning*, not just verdicts.
+
+**Then score both sides, on what they show and not on how sure they sound:**
+
+| | |
+|---|---|
+| 0 | an opinion, or something that is not there |
+| 1 | makes sense, with nothing to show for it |
+| 2 | points at the code, and it is there |
+| 3 | settles it: the code or the docs leave no other reading |
+
+```bash
+python dm.py hit 4 2 --by ranger --say "<their answer>" --back 1     # its own defence is filled in
+```
+
+**Open what they point at before you score it.** A confident argument with a wrong line number is a 0. The board refuses 2 and 3 for anything that points nowhere, and refuses `hand-back` until a monster that made its case has been answered. Score each side by itself: both can be a 3, and both can be a 0. Never score to spare somebody, to even things out, or to end a fight.
+
+**A score is damage, not a verdict.** Fluent and wrong is common. A monster flees only when the code rules it out, whatever it scored, and is slain only with every signature.
+
+**It may give up**, but only when it found that the thing can happen, does what the card says, and is as bad as that. Then it is cornered on the spot, and its card says why. That is still not a kill: check it as you would any other. **Some give up too soon.** In testing, one gave up on a finding that a real test had already shown to be false, while saying it could not see the part that mattered. So read why: if any link is a guess, do not sign, and suggest a test or look it up.
 
 - The claim survives the counter → **damage**
 - The counter holds → **it flees**, and there is no reward
 - Nothing left to say → **cornered**
 
-It arrives through `wake` as `weigh`, and the Hand's turn goes on, so answer it right away. Check it against the code first. They may be arguing for the monster or against it, and against a cornered one too: if they are right that it is fine, it flees. If it takes the docs to answer, look it up. Tell the party what was said when they next go out. `hand-back` is refused while an answer is owed.
+It arrives through `wake` as `weigh`, and the Hand's turn goes on, so answer it right away. If the monster has an agent, or would deserve one, `crew.py --rouse <id>` lets it answer them itself; otherwise answer for it. Check both against the code, then `hit <id> <n> --by hand --back <n>`. If they are defending the code, nothing hits back: `--back 0`. They may be arguing for the monster or against it, and against a cornered one too: if they are right that it is fine, it flees. If it takes the docs to answer, look it up. Tell the party what was said when they next go out. `hand-back` is refused while an answer is owed.
 
 **Took a hit back?** If evidence you landed turns out wrong, `dm.py show --monster 4` numbers the exchanges and `dm.py retract 4 2 --why "..."` withdraws one: the HP returns, and signatures come off if it is no longer cornered.
 
-Answer the Hand's argument with `hit <id> <n> --by hand --defence "..."`, where `n` is 0 if the defence held but the monster stands. A teammate's own attack is `--by <teammate> --say "..." --defence "..."`. The turn cannot go back to the Hand while a monster still owes them an answer. Every exchange costs a teammate HP, so they should land one argument that settles it rather than three that do not.
+Where you speak for it, add `--defence "..."`: `hit <id> <n> --by hand --defence "..." --back <n>`, or `--by <teammate> --say "..." --defence "..." --back <n>`. The turn cannot go back to the Hand while a monster still owes them an answer. A teammate should land one argument that settles it rather than three that do not.
 
 The monsters already on the board open the exchange: the member who drew it and anyone who assisted are shown as the first turns, with their damage. "Nothing has been said to it yet" only appears when that is true.
 

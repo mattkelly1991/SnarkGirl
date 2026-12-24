@@ -22,8 +22,8 @@ which the browser is already long-polling on, so the board updates live.
     python dm.py huddle                    # scatter is over; they hear each other
     python dm.py take 4 ranger refute "..."   # back | refute | build
     python dm.py propose 4 ranger "how" --why "..."   # rather test it than argue
-    python dm.py hit 4 1 --by hand --defence "..."            # answer the Hand
-    python dm.py hit 4 2 --by delver --say "..." --defence "..."
+    python dm.py hit 4 1 --by hand --defence "..." --back 0   # answer the Hand; both sides scored 0 to 3
+    python dm.py hit 4 2 --by delver --say "..." --back 1     # leave out --defence when it spoke for itself
     python dm.py flee 4 --by delver --why "..."
     python dm.py tested 4 real --how "..." --cmd "..." --out log.txt --shot after.png
     python dm.py looked 4 backs --what "..." --src https://... --quote "..."   # backs | against | silent; --for ranger if they asked
@@ -206,6 +206,13 @@ def show(st, sid):
             print('  !! %s is held in a fight with [id %s] %s: their next brief starts with settling it' % (w, mid, B.monster(st, mid)['name']))
     for x in st['mail']:
         print('  !! %s owes the Hand an answer to: %s' % (x['to'], x['text'][:80]))
+    for m in B.unfought(st):
+        print('  !! [id %s] %s made its case, and nobody has answered it: %s' % (m['id'], m['name'], m['voice']['case'][:200]))
+    if any(B.deserves_voice(st, m) for m in st['monsters']) and not keeper.ME:
+        print('  .. could speak for themselves: %s. `crew.py --rouse`' % ', '.join('[id %s]' % m['id'] for m in st['monsters'] if B.deserves_voice(st, m)))
+    for m in B.live_monsters(st):
+        if m.get('mute'):
+            print('  .. [id %s] could not speak. Make its case yourself' % m['id'])
     for m in B.unheard(st):
         print('  !! nobody else has weighed in on [id %s] %s' % (m['id'], m['name']))
     for m in st['monsters']:
@@ -383,7 +390,7 @@ MOVES = {
     'read': lambda st, a: B.read(st, a.who, a.files) or '%d of %d files entered.' % (
         len(st['rooms']) - len(B.unexplored(st)), len(st['rooms'])),
     'add-monster': do_add,
-    'hit': lambda st, a: B.damage(st, a.monster, a.n, a.by, a.text, a.defence) and hit_back(st, a),
+    'hit': lambda st, a: B.damage(st, a.monster, a.n, a.by, a.text, a.defence, a.back) and hit_back(st, a),
     'flee': lambda st, a: B.flee(st, a.monster, a.by, a.why, a.was) and st['log'][-1]['text'],
     'sign': lambda st, a: B.sign(st, a.monster, a.by) and 'signed by %s.' % a.by,
     'slay': lambda st, a: B.slay(st, a.monster, a.by, blob(a.loot)) and 'slain.',
@@ -416,6 +423,7 @@ def parser():
     h = sub.add_parser('hit'); h.add_argument('monster'); h.add_argument('n', type=int)
     h.add_argument('--by', required=True); h.add_argument('--defence')
     h.add_argument('--say', dest='text')
+    h.add_argument('--back', type=int, help='what its defence was worth: %s' % '; '.join('%d %s' % x for x in enumerate(B.SCORE)))
 
     f = sub.add_parser('flee'); f.add_argument('monster')
     f.add_argument('--by', required=True); f.add_argument('--why', required=True)

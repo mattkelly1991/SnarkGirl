@@ -180,7 +180,7 @@ def _run(path):
 
 # ---------------------------------------------------------------- what the table still has to hear
 def busy(sid):
-    return [r for r in every(sid) if r['kind'] in ('test', 'crew') and r['state'] == 'running']
+    return [r for r in every(sid) if r['kind'] in ('test', 'crew', 'foe') and r['state'] == 'running']
 
 
 def unposted(st, sid):
@@ -205,7 +205,7 @@ def unposted(st, sid):
 
 
 def describe(r):
-    what = 'the test of [id %s]' % r['monster'] if r['kind'] == 'test' else "%s's report" % r.get('who')
+    what = '%s [id %s]' % ('the test of' if r['kind'] == 'test' else 'the case for', r['monster']) if r['kind'] in ('test', 'foe') else "%s's report" % r.get('who')
     how = {'running': 'still going', 'done': 'finished' + (', exit %s' % r['exit'] if r['exit'] else ''), 'late': 'ran out of time',
            'stopped': 'was stopped', 'failed': 'could not start', 'lost': 'died without finishing'}[r['state']]
     return '%s: %s. %s' % (what, how, r['out'].replace('\\', '/'))

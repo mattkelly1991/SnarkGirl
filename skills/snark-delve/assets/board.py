@@ -45,7 +45,8 @@ TALK = ('say', 'steer')
 # What SnarkGirl may do in the Hand's seat. Not `run` (their own words, on their
 # machine), not `choose` (answering her own questions), and never the ending.
 AUTO_MAY = ('weigh', 'lookup', 'banish', 'call', 'test', 'raise', 'item', 'unlock', 'grant', 'endturn')
-BITE = {'low': 1, 'med': 2, 'high': 3}      # HP an exchange costs whoever is fighting, and what a kill gives back
+BITE = {'low': 1, 'med': 2, 'high': 3}      # HP an ambush costs, and what a kill gives back
+SCORE = ('an opinion, or made up', 'makes sense, with nothing to show for it', 'points at the code', 'settles it')    # 0 to 3: what an argument is worth, on either side
 LOOKS = 2                        # findings SnarkGirl may add on her own turn, so she does not drown out the party
 RESTLESS = 2                     # rounds a monster is left alone before it goes for whoever found it
 SEVS = {'high': 'high', 'critical': 'high', 'med': 'med', 'medium': 'med',
@@ -871,6 +872,8 @@ def amend(st, mid, because, **new):
     m.update(new)
     if new:
         st.get('advice', {}).pop(str(m['id']), None)       # that was about the old words
+        if not (m.get('voice') or {}).get('used'):
+            m.pop('voice', None)                           # and so was its defence
     note(st, 'sg', '%s: %s' % ('Reworded %s' % m['name'] if new else '%s stands as written' % m['name'], because),
          icon='\u270f\ufe0f', monster=m['id'])
     return m
@@ -1347,6 +1350,8 @@ def hand_back(st):
                 raise Refused('%s needs a second opinion on the chest on %s: `second %s`.' % (member(st, c['opener'])['n'], spot(c), c['id']))
             if c['state'] == 'sealed' and c.get('sent') and not down(member(st, c['sent'])):
                 raise Refused('The Hand sent %s to the chest on %s. Open it, or say why not: `stuck`.' % (member(st, c['sent'])['n'], spot(c)))
+        if unfought(st):
+            raise Refused('Nobody has answered the case for %s. Have its finder answer, then score both: `hit`.' % ', '.join(m['name'] for m in unfought(st)))
     if skipped_look(st):
         raise Refused('You have not taken your own look this round: `look`.')
     st['turn'] = 'hand'
@@ -1381,30 +1386,83 @@ def spend(st, who, n):
 
 
 # ---------------------------------------------------------------- DM moves
-def damage(st, mid, n, by, text=None, defence=None):
+def deserves_voice(st, m):
+    """Worth an agent of its own: it matters, or somebody doubts it. SnarkGirl speaks for the rest."""
+    return (alive(m) and not banished(st, m) and not cornered(m) and not m.get('hand') and not testing(st, m)
+            and not any(m.get(k) for k in ('voice', 'waking', 'mute'))
+            and (m['sev'] != 'low' or any(t['stance'] == 'refute' for t in m.get('takes', []))))
+
+
+def unfought(st):
+    """Monsters that made their case, and nobody has answered it."""
+    return [m for m in live_monsters(st) if not cornered(m) and m.get('voice') and not m['voice'].get('used')]
+
+
+def speak(st, mid, case, gives_up=False, model=''):
+    """A monster argues for the code, in the words of the agent that plays it. SnarkGirl scores it later; it decides nothing."""
+    m = need_monster(st, mid)
+    if not alive(m) or banished(st, m):
+        raise Refused('%s is already off the board.' % m['name'])
+    if not str(case or '').strip():
+        raise Refused('It said nothing.')
+    for_the_author(st, case)
+    m.pop('waking', None)
+    asked = next((b for b in st['bouts'].get(str(m['id']), []) if b['by'] == 'hand' and b.get('defence') is None), None)
+    if gives_up and not m.get('hand'):
+        took, m['hp'], m['st'] = m['hp'], 0, 'wounded'
+        if asked:
+            asked.update(defence=case, dmg=took, took=took, bite=0)
+        m['voice'] = {'case': case, 'gives_up': True, 'model': model, 'round': st['round'], 'at': time.time(), 'used': True}
+        m['moved'] = st['round']
+        note(st, 'foe', 'I have no defence for this. ' + case, monster=m['id'], icon='\U0001F3F3\ufe0f')
+    elif asked:
+        asked['draft'] = case              # what it says to the Hand, waiting for its score
+    else:
+        m['voice'] = {'case': case, 'model': model, 'round': st['round'], 'at': time.time()}
+        note(st, 'foe', case, monster=m['id'])
+    return m
+
+
+def scored(st, n, text, what):
+    """The number is about the argument, never about how sure it sounds."""
+    if n not in range(len(SCORE)):
+        raise Refused('An argument is worth 0 to 3: %s.' % '; '.join('%d %s' % x for x in enumerate(SCORE)))
+    if n >= 2 and not (SHOWS.search(str(text or '')) or 'http' in str(text or '')):
+        raise Refused('%s does not point at anything, so it is worth 1 at most. For more: a file and line, a commit, a quote in backticks, or a page.' % what)
+
+
+def damage(st, mid, n, by, text=None, defence=None, back=None):
     """Land evidence on a monster. 0 HP is CORNERED, never automatically slain.
 
     n=0 means the defence held. `by='hand'` answers the Hand's open argument.
-    Win or lose, every exchange costs a teammate some HP. The Hand is giving an opinion, not fighting, and pays nothing.
+    Both sides are scored the same way: n is what the attack was worth, back what the defence was, and that is
+    the HP each costs the other. The Hand only ever loses 1, and never their last one: they are giving an opinion.
     """
     m, n = need_monster(st, mid), int(n)
     if not alive(m) or banished(st, m):
         raise Refused('%s is already off the board.' % m['name'])
-    if n < 0:
-        raise Refused('Damage cannot be negative.')
     if m.get('hand') and by != 'hand' and n:
         raise Refused('%s only takes damage from a live run the Hand ordered.' % m['name'])
     if by not in ('hand', 'sg') and down(member(st, by)):
         raise Refused('%s is down. If you checked it yourself, land it as sg.' % member(st, by)['n'])
     if by == 'sg' and m['by'] == 'sg' and n and mates(st):
         raise Refused('You found %s. Somebody else has to prove it.' % m['name'])
+    open_bout = next((b for b in st['bouts'].get(str(m['id']), [])
+                      if b.get('by') == by and b.get('defence') is None), None)
+    voice = m.get('voice') if by != 'hand' and not (m.get('voice') or {}).get('used') else None
+    defence = defence or (open_bout or {}).get('draft') or (voice or {}).get('case')       # its own words, when it has any
+    if defence and back is None:
+        raise Refused('Score its answer too: `--back` 0 to 3. %s.' % '; '.join('%d %s' % x for x in enumerate(SCORE)))
+    back = int(back or 0)
+    scored(st, n, '`checked`' if by == 'hand' else text, 'That attack')       # the Hand need not cite: SnarkGirl checked it for them
+    scored(st, back, defence, 'That defence')
     for_the_author(st, defence, '' if by == 'hand' else text)
     bouts = st['bouts'].setdefault(str(m['id']), [])
-    open_bout = next((b for b in bouts
-                      if b.get('by') == by and b.get('defence') is None), None)
     if open_bout and not defence:
         raise Refused('The Hand made an argument. %s has to answer it.' % m['name'])
 
+    if voice:
+        voice['used'] = True
     took, m['hp'] = min(n, m['hp']), max(0, m['hp'] - n)
     if m['hp'] < m['max']:
         m['st'] = 'wounded'
@@ -1415,14 +1473,16 @@ def damage(st, mid, n, by, text=None, defence=None):
         open_bout = {'claim': text or 'Hit for %d.' % n, 'defence': defence or '', 'dmg': n, 'took': took, 'by': by}
         bouts.append(open_bout)
     e = {}
-    if open_bout and by == 'hand' and defence and not text:          # her answer, in her name: the Hand did not say this
-        e = note(st, 'sg', defence + (' It loses %d HP.' % n if n else ''), monster=m['id'], room='on ' + m['name'],
+    if open_bout and by == 'hand' and defence and not text:          # the Hand did not say this: its own agent did, or SnarkGirl for it
+        e = note(st, 'foe' if open_bout.get('draft') == defence else 'sg', defence + (' It loses %d HP.' % n if n else ''), monster=m['id'], room='on ' + m['name'],
                  by='hand', dmg=n, **({'beat': 'hit'} if n else {}))
     elif text or n:
         e = note(st, by, text or 'Hit %s for %d.' % (m['name'], n), monster=m['id'],
                  dmg=n, **({'beat': 'hit'} if n else {}))
     if open_bout:
-        open_bout['bite'] = e['bite'] = 0 if by == 'hand' else hurt(st, by, BITE[m['sev']], m)
+        if by == 'hand':
+            back = max(0, min(back, 1, hand(st).get('hp', 0) - 1))
+        open_bout['bite'] = e['bite'] = hurt(st, by, back, m) if back else 0
     return st
 
 
