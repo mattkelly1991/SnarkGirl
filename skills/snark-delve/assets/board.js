@@ -601,7 +601,7 @@ function toggleAuto(){ if(auto()){ act('auto',{on:false}); return; }
     <div><div class="nm">Auto</div><div class="tg3">sit back and watch</div></div></div>
    <div class="bl" style="margin-top:12px"><b>SnarkGirl plays your turns.</b> She weighs in, looks things up, tests them for real, signs, and banishes what is not worth your time, using your AP and your items. Everything she does in your seat is marked 🤖, and Finish shows you what she signed before you post.</div>
    <div class="bl" style="margin-top:9px"><b>She will not</b> finish the delve, post a review, file anything, or touch a shared or live system. Tests run the PR author’s code on this machine, in a throwaway copy.</div>
-   <div class="bl" style="margin-top:9px;color:var(--dim)">It stays on until you turn it off, or until the delve is over: the last stand, or nothing left to fight.</div>
+   <div class="bl" style="margin-top:9px;color:var(--dim)">It stays on until you turn it off, or until the delve is over: every monster slain, banished or fled. Finish shows you what she decided, and you can change any of it.</div>
    <div style="display:flex;gap:7px;margin-top:14px">
     <button class="cl" style="margin:0;background:var(--gold);color:#241a06;border:0;font-weight:700" onclick="closeSheet();act('auto',{on:true})">Let her play</button>
     <button class="cl" style="margin:0;flex:0 0 110px" onclick="closeSheet()">never mind</button></div>`;
@@ -708,18 +708,17 @@ function sendRun(){ const c=document.getElementById('runbox').value.trim();
   if(!c){ T('Type a command first.'); return; } closeSheet(); act('run',{cmd:c}); }
 /* ===================== the ending ===================== */
 let FIN=null;
-/* What she would do. It never ticks anything by itself, and it goes quiet when the finding has changed since. */
+/* What she would do. Finish opens ticked this way, as in ending.default_picks, and it goes quiet when the finding has changed since. */
 const adviceOn = ref => { const a=(S.advice||{})[ref]; if(!a) return null;
   if(String(ref)[0]==='c') return a;
   const m=mon(ref); return a.on===(cornered(m)?'cornered':alive(m)?'up':m.st) ? a : null; };
 const adv = ref => { const a=adviceOn(ref); return !a||a.v==='yours' ? '' :
   `<span class="adv ${a.v}"><b>🕯️ ${a.v==='keep'?'Definitely keep':'Leave it out'}</b> ${esc(a.why)}</span>`; };
+const herWay = (ref,otherwise) => { const a=adviceOn(ref); return !a||a.v==='yours' ? otherwise : a.v==='keep'; };
 function adviceBar(refs){ const n=v=>refs.filter(r=>(adviceOn(r)||{}).v===v).length, k=n('keep'), s=n('skip');
   if(!refs.length) return '';
-  if(k+s) return `<div class="advb"><span>🕯️ SnarkGirl would keep ${k} and leave out ${s}.${refs.length>k+s?' No mark means it is your call.':''}</span><button class="tg" onclick="herPicks()">Tick it her way</button></div>`;
+  if(k+s) return `<div class="advb"><span>🕯️ Ticked the way SnarkGirl would do it: ${k} in, ${s} out. Change any of them.${refs.length>k+s?' No mark means it is your call.':''}</span></div>`;
   return refs.some(adviceOn)||S.status!=='open' ? '' : `<div class="advb"><span>🕯️ SnarkGirl has not said what she would keep.</span><button class="tg" onclick="askPicks()">Ask her</button></div>`; }
-function herPicks(){ document.querySelectorAll('.fpick input[data-ref]').forEach(i=>{ const a=adviceOn(i.dataset.ref); if(!a||a.v==='yours') return;
-    if(i.checked!==(a.v==='keep')){ i.checked=!i.checked; i.onchange(); } }); }
 function askPicks(){ closeSheet(); act('say',{to:['sg'],text:'Before I finish, which ones would you definitely keep in the review, and which would you leave out?'}); }
 async function send1(url,body){ try{
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -731,7 +730,7 @@ async function openFinish(){
   const g={slain:[],corn:[],up:[],fled:[]};
   (S.monsters||[]).forEach(m=>{ if((verdictOf(m)||{}).v==='banished') return; if(m.st==='slain') g.slain.push(m); else if(m.st==='fled'){ if(!FP().some(c=>c.id===m.chest)) g.fled.push(m); }
     else (cornered(m)?g.corn:g.up).push(m); });
-  FIN={picks:new Set([...[...g.slain,...g.fled].map(m=>m.id),...FP().map(c=>'c'+c.id)]),tab:'review',busy:false};
+  FIN={picks:new Set([...[...g.slain,...g.corn,...g.up,...g.fled].filter(m=>herWay(m.id,m.st==='slain'||m.st==='fled')).map(m=>m.id),...FP().map(c=>'c'+c.id).filter(r=>herWay(r,true))]),tab:'review',busy:false};
   const row=m=>`<label class="fr"><input type="checkbox" data-ref="${m.id}" ${FIN.picks.has(m.id)?'checked':''}
       onchange="this.checked?FIN.picks.add(${m.id}):FIN.picks.delete(${m.id});preview()">
     <span>${m.st==='fled'?'':`<b style="color:${SEV[m.sev]}">${SEVL[m.sev]}</b> `}${esc(m.ttl)}${m.st!=='fled'&&signersOf(m.id).hand==='auto'?' <span class="autot">🤖 signed on auto, have a look</span>':''}${adv(m.id)}<span class="dbt" id="dbt${m.id}"></span></span></label>`;
@@ -744,11 +743,11 @@ async function openFinish(){
    <div class="fcols"><div class="fpick">
      ${adviceBar([...g.slain,...g.corn,...g.up,...g.fled].map(m=>String(m.id)).concat(FP().map(c=>'c'+c.id)))}
      ${part('💀 Confirmed',g.slain,'Signed by everyone. These are findings.')}
-     ${part('⚖️ Cornered',g.corn,'Not everyone signed. Off unless you add them, and then they go in as questions.')}
-     ${part('👾 Still standing',g.up,'Nobody settled these. Off unless you want to ask.')}
+     ${part('⚖️ Cornered',g.corn,'Not everyone signed. If you tick one, it goes in as a question.')}
+     ${part('👾 Still standing',g.up,'Nobody settled these. If you tick one, it goes in as a question.')}
      ${part('🌫️ Checked and cleared',g.fled,'Not bugs. The review lists what was checked, and why it is fine.')}
      ${FP().length?`<div class="exhl">👻 False positives caught (${FP().length})</div><div class="hintline" style="margin:0 0 4px">Other reviews that were wrong. The review tells the author there is nothing to fix.</div>
-       ${FP().map(c=>`<label class="fr"><input type="checkbox" data-ref="c${c.id}" checked onchange="this.checked?FIN.picks.add('c${c.id}'):FIN.picks.delete('c${c.id}');preview()">
+       ${FP().map(c=>`<label class="fr"><input type="checkbox" data-ref="c${c.id}" ${FIN.picks.has('c'+c.id)?'checked':''} onchange="this.checked?FIN.picks.add('c${c.id}'):FIN.picks.delete('c${c.id}');preview()">
         <span><b>${esc(c.who)}</b> on ${esc(c.file.split('/').pop())}${c.no?':'+c.no:''}<span class="chq">${esc(c.said[0].text.slice(0,160))}</span>${adv('c'+c.id)}</span></label>`).join('')}`:''}
      ${!g.slain.length&&!g.corn.length&&!g.up.length?'<div class="hintline">No findings. The review will say what was checked.</div>':''}
      ${d.length?`<div class="hintline">🌑 ${d.length} file${d.length>1?'s':''} nobody entered. The review names ${d.length>1?'them':'it'}.</div>`:''}

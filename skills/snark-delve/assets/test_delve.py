@@ -119,13 +119,25 @@ class Rules(unittest.TestCase):
         B.flee(st, 1, 'sg', 'nothing runs 7.0')
         self.assertIn([5, 'had The Wyrm looked up'], heroes.earned(st)['hand'])
 
-    def test_her_advice_is_only_advice(self):
+    def test_finish_starts_out_the_way_she_advises(self):
         st = self.cornered()
-        picks, text = ending.default_picks(st), ending.report(st)
+        text = ending.report(st)
+        self.assertEqual(ending.default_picks(st), [])
         self.assertEqual([m['id'] for m in B.unadvised(st)], [1])
         self.refused('Say why', B.advise, st, 1, 'skip')
         B.advise(st, '1', 'skip', 'nobody would act on it')
-        self.assertEqual((B.unadvised(st), ending.default_picks(st), ending.report(st)), ([], picks, text), 'nothing else moves')
+        self.assertEqual((B.unadvised(st), ending.default_picks(st), ending.report(st)), ([], [], text), 'her reasons stay out of the file')
+        B.advise(st, 1, 'keep', 'worth asking')
+        self.assertEqual(ending.default_picks(st), [1])
+        self.assertIn('Question', json.dumps(ending.review(st)))
+        st['monsters'][0]['st'] = 'slain'
+        self.assertEqual(ending.default_picks(st), [1], 'no word on it now, and it was signed')
+        B.advise(st, 1, 'skip', 'small')
+        self.assertEqual(ending.default_picks(st), [])
+        B.advise(st, 1, 'yours')
+        self.assertEqual(ending.default_picks(st), [1])
+        st['monsters'][0]['st'] = 'wounded'
+        B.advise(st, 1, 'skip', 'nobody would act on it')
         self.assertNotIn('nobody would act', json.dumps(ending.review(st, [1])))
         B.amend(st, 1, 'narrower', ttl='it breaks on Tuesdays')
         self.assertIsNone(B.advised(st, 1), 'that was about the old words')
@@ -412,12 +424,34 @@ class Auto(unittest.TestCase):
         st['visited'] = [r['f'] for r in st['rooms']]
         self.refused('Auto stays on', B.rest, st, 'something still stands')
         st['monsters'][0]['hp'] = 0
-        B.rest(st, 'only a judgement call is left')
+        self.assertEqual([m['id'] for m in B.undecided(st)], [1])
+        self.refused('Still up: The Wyrm', B.rest, st, 'only a judgement call is left')
+        B.play(st, 'call', monster=1)
+        for w in ('oracle', 'sg'):
+            B.sign(st, 1, w)
+        B.slay(st, 1, 'sg')
+        self.refused('have not said about: The Wyrm', B.rest, st, 'done')
+        B.advise(st, 1, 'skip', 'right, but small')
+        B.rest(st, 'done')
         self.assertIsNone(st['auto'])
         st = table()
         do(st, 'auto', on=True)
         B.hand(st)['hp'] = 0
+        self.refused('Still up', B.rest, st, 'the last stand')
+        B.play(st, 'banish', monster=1, note='a matter of taste')
         B.rest(st, 'the last stand')
+
+    def test_a_parked_test_is_no_reason_to_leave_one(self):
+        st = table()
+        do(st, 'test', monster=1)
+        B.park(st, 1, 'needs a headset')
+        self.assertEqual([m['id'] for m in B.undecided(st)], [1])
+        st['monsters'][0].update(hp=0, st='wounded')
+        st['sign']['1'] = {'hand': 1, 'sg': 1, 'oracle': 1}
+        B.slay(st, 1, 'sg')
+        self.assertEqual(st['open'], [])
+        B.tested(st, 1, 'real', 'ran it on a headset', out='boom')
+        self.assertEqual(len(st['monsters'][0]['tests']), 1, 'the result can still come in')
 
 
 class HitPoints(unittest.TestCase):

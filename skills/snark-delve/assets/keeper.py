@@ -49,7 +49,7 @@ play all of it: scatter, your own `look`, huddle, then hand-back. `show` lists w
 those files and post what they say before you launch or test anything. Teammates who already reported this round do not go \
 again. If `show` says one is still going, wait with `delvedm wake --once` and look again. Relaunch the others with your own agent tool. If a teammate's model is not available here, use your own and record it with `cast`.
 4. If `delvedm show` says AUTO IS ON, you also play the player's turns: see Auto in the skill. Tests are off for you, so \
-skip them. It stays on until they turn it off or `show` says the delve is over, so keep going round after round. Only then `rest`.
+skip them. It stays on until they turn it off or `show` says the delve is over, so keep going round after round, and decide every monster: slain, banished or fled. Only then `rest`.
 5. When it is the player's move and nothing is waiting, stop. Do not wait for them: the table calls you when they act.
 
 How you make moves: with your file-writing tool, never a shell command, create {folder}/moves-keeper.json holding a JSON list \

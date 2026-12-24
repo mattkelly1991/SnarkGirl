@@ -160,7 +160,9 @@ def show(st, sid):
         st['round'], st['turn'], ' (%s)' % st['phase'] if st['phase'] else '', st['version']))
     if st['auto']:
         print('AUTO IS ON since round %s: you play the Hand%s.' % (
-            st['auto']['since'], '. The delve is over, so call or banish what you can, then `rest`' if B.over(st) else ''))
+            st['auto']['since'], '. The delve is over: `advise` on what is left, then `rest`' if B.over(st) else ''))
+        if B.undecided(st):
+            print('  !! decide, do not leave it to them: %s. Call it, banish it, or let it flee' % ', '.join('[id %s] %s' % (m['id'], m['name']) for m in B.undecided(st)))
     print('AP  ' + '  '.join('%s %s/%s%s' % (p['id'], p['ap'], p['apmax'], health(p)) for p in st['party']))
     if B.last_stand(st):
         print('LAST STAND: no new round and no new fights. Help the Hand settle what is left, then it is time to finish.')

@@ -211,9 +211,18 @@ def on_a_changed_line(st, m):
 
 
 def default_picks(st):
-    """What everyone signed, and what was cleared. Anything less certain goes on somebody's PR only if the player adds it."""
+    """What SnarkGirl would keep. Where she has not said: what everyone signed, and what was cleared.
+
+    board.js ticks the same ones when Finish opens. The player has the last word on each.
+    """
     g = groups(st)
-    return [m['id'] for m in g['slain'] + g['fled'] if not debunked(st, m)] + ['c%s' % c['id'] for c in false_positives(st)]
+
+    def want(ref, otherwise):
+        v = (B.advised(st, ref) or {}).get('v')
+        return v == 'keep' if v in ('keep', 'skip') else otherwise
+    return [m['id'] for k in ('slain', 'cornered', 'standing', 'fled') for m in g[k]
+            if not debunked(st, m) and want(m['id'], k in ('slain', 'fled'))] + [
+                'c%s' % c['id'] for c in false_positives(st) if want('c%s' % c['id'], True)]
 
 
 def link(c):

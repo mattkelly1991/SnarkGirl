@@ -758,9 +758,13 @@ def play(st, kind, **what):
 
 
 def over(st):
-    """Nothing left that playing on could change: the last stand, or everything seen and nothing left to fight."""
-    return last_stand(st) or not unexplored(st) and all(
-        cornered(m) or (testing(st, m) or {}).get('parked') for m in live_monsters(st))
+    """Every monster is slain, banished or fled, and there is nowhere left to look, or nobody left to do it."""
+    return not live_monsters(st) and (last_stand(st) or not unexplored(st))
+
+
+def undecided(st):
+    """What is left once there is nothing more to find out about it, only something to decide."""
+    return [m for m in live_monsters(st) if last_stand(st) or cornered(m) or (testing(st, m) or {}).get('parked')]
 
 
 def rest(st, why):
@@ -768,8 +772,12 @@ def rest(st, why):
     if not st['auto']:
         raise Refused('Auto is already off.')
     if not over(st):
-        raise Refused('Auto stays on until the Hand turns it off or the delve is over. Fight what is standing, '
-                      'or `play endturn` and let the party go again.')
+        left = live_monsters(st)
+        raise Refused('Auto stays on until the Hand turns it off or the delve is over. %s' % (
+            'Still up: %s. Each one ends slain, banished or fled, and that is yours to decide.' % ', '.join(m['name'] for m in left) if left else
+            'There are rooms nobody has entered: `play endturn` and let the party go again.'))
+    if unadvised(st):
+        raise Refused('Finish is ticked the way you `advise`, and you have not said about: %s.' % ', '.join(m['name'] for m in unadvised(st)))
     st['auto'] = None
     note(st, 'sg', why, one='Auto is off. Your seat, your turn.', kind='turn')
     return st
@@ -931,7 +939,7 @@ def advised(st, ref):
 
 
 def advise(st, ref, v, why=''):
-    """SnarkGirl's word on whether it belongs in the review. It ticks nothing, and the review never mentions it."""
+    """SnarkGirl's word on whether it belongs in the review. Finish starts out ticked this way, and the review never mentions it."""
     ref = str(ref)
     on = stands(st, ref)
     if on is None or (ref.startswith('c') and on != 'spectre'):
@@ -1568,6 +1576,7 @@ def slay(st, mid, by, loot=None):
         loot = spoils(m, loot)
     m['st'] = 'slain'
     st['eng'].pop(str(m['id']), None)
+    st['open'] = [o for o in st['open'] if not (o.get('parked') and str(o.get('monster')) == str(m['id']))]      # decided without it
     if loot:
         k = str(loot.get('id') or loot.get('n'))
         loot.setdefault('from', m['name'])

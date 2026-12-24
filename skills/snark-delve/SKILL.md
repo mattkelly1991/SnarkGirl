@@ -476,11 +476,19 @@ The player can switch **Auto** on at the top of the board to sit back and watch.
 
 - Whenever the turn is the Hand's, **you play it**, with `dm.py play <weigh|lookup|test|call|raise|banish|item|endturn>`. Same rules, same AP. Then run the party's turn as usual, `hand-back`, and play the next one. Do not stop to ask what they want; keep listening for them with `wake` as you go.
 - **Play like someone who cares about the PR**, in this order: call what is cornered and proven, test whatever a test would settle, look up whatever rests on memory, weigh in on what matters, raise what nobody has looked at, and banish what is not worth anybody's time. Post `progress` before each move, and make one move at a time. They are watching, so give them something to watch.
-- **You now hold both sides of an argument, so be harder on it.** Before you `call` on their behalf, have a test that shows it, or a teammate's independent evidence that survived a refutation. **Banish what is not a finding**, such as a nitpick, a matter of taste, or something nobody would act on, and say why: the player reads that. Being hard to prove is not a reason, and neither is wanting to be done. If it could really hurt somebody, or you honestly cannot tell whether they would care, leave it cornered and say so.
+- **You now hold both sides of an argument, so be harder on it.** Before you `call` on their behalf, have a test that shows it, or a teammate's independent evidence that survived a refutation. **Banish what is not a finding**, such as a nitpick, a matter of taste, or something nobody would act on, and say why: the player reads that. Being hard to prove is not a reason, and neither is wanting to be done. If it could really hurt somebody, it is never banished.
+- **Decide every one. Never leave the last few for them.** By the time something is cornered you know what you think, so say it. "It is a judgement call" is not an answer; make the call:
+  - **Right, and worth fixing** → call it and slay it, then `advise keep`.
+  - **Right, but small** → the same, then `advise skip`. Finish still lists it, unticked, so they can put it back. When you hesitate between this and banishing, do this.
+  - **Only partly shown, or the test is parked** → `amend` the card down to what *is* shown, such as "nothing guards against X" instead of "X loses data", and say in it what nobody could check. Then decide about that.
+  - **Not a finding** → banish it. **Ruled out by the code** → it flees.
+  - **A teammate will not sign** → hear why. Either they are right, and it is amended, flees or is banished, or they are shown what they missed. Never sign for them.
+
+  Deciding is not the same as being sure. Never call something real because it is the last one standing: narrow the claim until it is true.
 - Everything you do is marked as auto on the board, and Finish points out what was signed on auto, so the player can look at it before posting. Neither the review nor the saved file mentions it. Never describe it as something the player decided.
 - **Never on auto:** calling somebody in, finishing, posting, filing, running a command, answering your own `--offer`, or a test that touches a shared or live system. Those wait for a real click.
-- **Auto is their switch, not yours.** It stays on, round after round, until they turn it off or the delve is over: the last stand, or every room entered and nothing left to fight (what is cornered or waiting for a parked test does not count). `show` tells you when that is. Never stop because you think you are done, because a judgement call is waiting, or to check in: leave the judgement calls cornered, end the turn, and play on.
-- **When it is over, `dm.py rest "..."`** gives the seat back. The board refuses it any earlier. Say what you did and what you left for them.
+- **Auto is their switch, not yours.** It stays on, round after round, until they turn it off or the delve is over: the last stand, or every room entered. Either way, every monster has to be slain, banished or fled first. `show` tells you what is left to decide. Never stop because you think you are done, or to check in.
+- **When it is over, `dm.py rest "..."`** gives the seat back. The board refuses it any earlier, and until you have given your word on each one with `advise`, because Finish is ticked that way. Say what you did, and which call you were least sure of.
 - If `play` is refused because Auto is off, they took the wheel. Stop at once.
 
 ### Raising an issue has four outcomes
@@ -644,7 +652,7 @@ python dm.py advise 7 skip --why "True, but the next PR deletes this file"
 python dm.py advise 9 yours           # it really is their call: no mark
 ```
 
-Keep the two marks for what you are sure of. `keep`: the author would want to know, and it is proven. `skip`: right or not, telling them is noise, such as a cleared check nobody would have wondered about. If you would argue either way, it is `yours`. You are advising on what is worth their colleague's time, so being signed is no reason by itself, and neither is the work it took. For a false positive you caught, use its chest: `advise c3 keep`. Nothing is ticked for them; one button does it your way if they want.
+**Finish opens ticked your way**: `keep` on, `skip` off. They can change any of it, and nothing is posted without their click. `keep`: the author would want to know, and it is proven. `skip`: right or not, telling them is noise, such as a cleared check nobody would have wondered about. `yours` is for the rare one that hangs on something only they know, such as a plan or a person. Then it is ticked if it was signed or cleared. "Small" is not a reason for `yours`: that is a `skip`. You are advising on what is worth their colleague's time, so being signed is no reason by itself, and neither is the work it took. For a false positive you caught, use its chest: `advise c3 keep`.
 
 **In the browser**, 🏁 **Finish** opens the ending. The user ticks what goes in, adds their own words, reads the exact text in a preview, and picks:
 
@@ -657,9 +665,9 @@ Keep the two marks for what you are sure of. `keep`: the author would want to kn
 
 What goes in the review:
 
+- **Your word on each one** → decides whether it starts out ticked, and is shown next to it as **Definitely keep** or **Leave it out**, with your reason. Never in the review or the saved file. The rest of this list is what happens where you gave none.
 - **Slain** → a finding, ticked for them.
-- **Cornered or still standing** → left out unless the user ticks it, and then it is a question, because not everyone signed.
-- **Your word on each one** → shown next to it as **Definitely keep** or **Leave it out**, with your reason. Never in the review or the saved file.
+- **Cornered or still standing** → not ticked. If it goes in, it is a question, because not everyone signed.
 - **Argued against and never amended** → marked with a warning, and `finish --post` from chat refuses it.
 - **Fled** → listed as checked and cleared, unless the user unticks it. *"We looked and it's fine"* is worth as much to an author as a defect.
 - **False positives** from other reviewers → listed with what rules them out, ticked, so nobody fixes what is not broken.

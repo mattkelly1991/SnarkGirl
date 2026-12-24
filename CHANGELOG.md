@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.32.1] - 2026-12-24
+
+### Changed
+
+- **Auto plays until every monster is slain, banished or fled.** SnarkGirl used to stop
+  when the rest was cornered, and leave the last few for you. Now she makes the call.
+  What is right but small is confirmed and left unticked in Finish, so you still see it.
+- **Finish opens ticked the way SnarkGirl would do it.** Change whatever you like. This
+  replaces the "Tick it her way" button.
+
 ## [1.32.0] - 2026-12-23
 
 ### Added
