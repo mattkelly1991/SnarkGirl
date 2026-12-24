@@ -1535,7 +1535,7 @@ class Campaign(Home):
             B.apply(st, {'kind': 'depart', 'party': [{'id': w, 'model': kw.get('model', 'm')} for w in who]})
         return st
 
-    def test_from_the_first_chapter_to_the_finale(self):
+    def test_from_the_first_chapter_to_the_last(self):
         c = campaign.start(2, self.clone)
         self.assertEqual([p['number'] for p in c['chapters']], [1, 2, 3])
         self.refused('already in the campaign', campaign.start, 3, self.clone)
@@ -1576,30 +1576,31 @@ class Campaign(Home):
         self.refused('already being played', campaign.go_on, c, skip=True)
         ending.finish(two)
 
-        last, brief = campaign.go_on(c, skip=True)                # leaves #3 out
-        self.assertEqual(last, 'me-app-3-stack')
-        self.assertIn('CAMPAIGN: the finale', brief)
-        st = B.load(delve.board_path(last))
-        self.assertEqual(sorted(st['files']), ['a.txt', 'b.txt'], 'the whole stack, and nothing main did meanwhile')
-        self.set_out(last, 'ranger')
-        with B.transaction(delve.board_path(last)) as st:
-            B.add_monster(st, monster(file='a.txt', no=2, by='ranger'))
-            st['monsters'][0].update(st='slain', hp=0)
-        r = ending.review(B.load(delve.board_path(last)))
-        self.assertEqual(r['comments'], [], "GitHub's diff of the top PR is not this diff")
-        self.assertIn('it breaks', r['body'])
-        self.assertEqual(delve.new(3, self.clone)[0], 'me-app-3', 'the top PR can still have its own')
-        ending.finish(last)
+        self.assertIn('how it fits with the PRs below', brief)
+        self.refused('This campaign is finished', campaign.go_on, c, skip=True)       # leaves #3 out, and that was the last
         c = campaign.load(c['id'])
         self.assertIsNone(campaign.current(c))
         with open(os.path.join(delve.home(), 'reviews', 'me-app-1-campaign.md'), encoding='utf-8') as fh:
             md = fh.read()
-        for want in ('through 3 PRs', 'Fixed later, in #2', 'Skipped.', 'The whole stack together'):
+        for want in ('through 3 PRs', 'Fixed later, in #2', 'Skipped.'):
             self.assertIn(want, md)
+        self.assertNotIn('whole stack', md)
         self.refused('finished', campaign.go_on, c)
         campaign.forget(c)
         self.assertEqual(git(self.clone, 'for-each-ref', 'refs/snarkdelve/stack'), '')
-        self.assertIsNone(campaign.trail_of(B.load(delve.board_path(last))), 'its delves live on')
+        self.assertIsNone(campaign.trail_of(B.load(delve.board_path(two))), 'its delves live on')
+
+    def test_old_campaigns_keep_a_finale_only_if_it_was_played(self):
+        c = campaign.start(1, self.clone)
+        for p in c['chapters']:
+            p['done'] = {'round': 1, 'fled': 0, 'found': [], 'party': [], 'items': {}}
+        c['finale'] = {'number': 3, 'title': 'The whole stack', 'sid': 'me-app-3-stack'}
+        campaign.save(c)
+        self.assertIsNone(campaign.current(c), 'over, and nobody is sent into it')
+        self.assertEqual(len(campaign.trail(c)['parts']), 3)
+        c['finale']['done'] = dict(c['chapters'][0]['done'], url='https://gh/1')
+        self.assertEqual([p['finale'] for p in campaign.trail(c)['parts']], [False, False, False, True])
+        self.assertIn('The whole stack together', campaign.report(c))
 
     def test_a_delve_from_before_the_campaign_counts(self):
         sid, _ = delve.new(1, self.clone)
@@ -1613,7 +1614,7 @@ class Campaign(Home):
         campaign.forget(c)
         ending.finish(sid)
         c = campaign.start(1, self.clone)
-        self.assertEqual([t['state'] for t in campaign.trail(c)['parts']], ['done', 'ahead', 'ahead', 'ahead'])
+        self.assertEqual([t['state'] for t in campaign.trail(c)['parts']], ['done', 'ahead', 'ahead'])
         two, _ = campaign.go_on(c)
         st = self.set_out(two, 'ranger')
         self.assertEqual(B.member(st, 'ranger')['hp'], 7)

@@ -43,7 +43,7 @@ function tavern(){
     <header><a href="/" title="all your delves">🕯️ The De<b>l</b>ve</a>
       <nav>${['The notice','The party'].map((t,i)=>`<button class="${i===TV.step?'on':''}" ${i&&!ready()?'disabled':''}
         ${i===TV.step?'aria-current="step"':''} onclick="tstep(${i})"><i>${i+1}</i>${t}</button>`).join('')}</nav>
-      <span class="tpr">${S.campaign?`${S.pr.finale?'The finale':`Chapter ${S.campaign.n} of ${S.campaign.of-1}`} · `:''}#${S.pr.number} · ${esc(S.pr.repo||'')}</span></header>
+      <span class="tpr">${S.campaign?`Chapter ${S.campaign.n} of ${S.trail?S.trail.parts.filter(p=>!p.finale).length:S.campaign.of} · `:''}#${S.pr.number} · ${esc(S.pr.repo||'')}</span></header>
     <div class="tmain"><aside>${barkeep()}</aside><section>${[notice,partyPick][TV.step]()}</section></div>`;
   const q = document.getElementById('tq'); if(q){ q.value = typed; if(had) q.focus(); }
   scrollTo(0, y);

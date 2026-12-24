@@ -523,7 +523,7 @@ const trail = () => { const t=S.trail; return !t ? '' : t.parts.length>8 ? ` <sp
     return (i?'<i></i>':'')+(p.link&&!on?`<a class="${p.state}" href="${esc(p.link)}" title="${esc(tip)}">${l}</a>`:`<span class="${on?'here':p.state}" title="${esc(tip)}">${l}</span>`); }).join('')}</div>`; };
 function onward(){ const t=S.trail; if(!t) return '';
   if(t.over) return '<div style="margin-top:8px"><em>The campaign is over.</em> You took the whole stack.</div>';
-  const p=t.parts.find(x=>x.now), n=p.finale?'the finale: the whole stack at once':`#${p.number} ${esc(p.title)}`;
+  const p=t.parts.find(x=>x.now), n=`#${p.number} ${esc(p.title)}`;
   return p.link===location.pathname ? '' : `<div style="margin-top:8px">Next is ${n}. ${p.link?`<a href="${esc(p.link)}">Go on</a>`
     :`<button class="tg" id="onb" onclick="goOn()">Open the next chapter</button>`}</div>`; }
 async function goOn(){ onb.disabled=true; onb.textContent='Digging the way through…';

@@ -150,7 +150,7 @@ def show(st, sid):
     if st['campaign']:
         import campaign
         print('CAMPAIGN %s, part %d of %d%s' % (st['campaign']['id'], st['campaign']['n'], st['campaign']['of'],
-                                                ': THE FINALE, the whole stack as one diff' if st['pr'].get('finale') else ''))
+                                                ': an old finale, the whole stack as one diff' if st['pr'].get('finale') else ''))
         for f in st['campaign']['known']:
             print('  known: ' + campaign.line(f))
     if st['stage'] == 'tavern':

@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Versions prior to `1.15.1` were shipped untagged; their history below is
 > reconstructed from git commits, so dates are accurate but per-patch detail is summarized.
 
+## [1.32.2] - 2026-12-24
+
+### Removed
+
+- **Campaigns in The Delve no longer end with a finale.** A review of the whole stack
+  had no PR to belong to. The campaign is over after the last PR. From the second one
+  on, the party also looks at how a PR fits with the ones below it, and what it finds
+  goes in that PR's own review. Finales you already played are still there.
+
 ## [1.32.1] - 2026-12-24
 
 ### Changed

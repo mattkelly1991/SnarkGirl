@@ -94,7 +94,7 @@ def ref_name(number):
     return 'refs/snarkdelve/pr%s' % number
 
 
-def new(pr, clone, below=None, whole=None):
+def new(pr, clone, below=None):
     import cave
     m = re.search(r'(?:/pull/|^#?)(\d+)', str(pr))
     if not m:
@@ -105,11 +105,11 @@ def new(pr, clone, below=None, whole=None):
     url = re.search(r'github\.com/([^/]+/[^/]+)/pull/', str(pr))
     if url and url.group(1).lower() != repo.lower():
         raise B.Refused('That PR is in %s, but %s is a clone of %s.' % (url.group(1), clone, repo))
-    label = '%d-stack' % number if whole else str(number)       # the finale sits next to the top PR's own delve
+    label = str(number)
     sid = ('%s-%s' % (repo.replace('/', '-'), label)).lower()
     if os.path.exists(board_path(sid)):
         old = B.load(board_path(sid))
-        if old['status'] != 'finished' or whole:
+        if old['status'] != 'finished':
             raise B.Refused('There is already a delve for #%d, and it is not finished. Resume it, or remove it first.' % number)
         import visits
         return visits.again(sid, old)
@@ -120,8 +120,8 @@ def new(pr, clone, below=None, whole=None):
     run('git', 'fetch', 'origin', '+pull/%d/head:%s' % (number, ref_name(label)), cwd=clone)
     run('git', 'worktree', 'add', '--detach', tree, ref_name(label), cwd=clone)
     try:
-        st, brief = cave.build(number, repo, tree, below, whole)
-        st['pr'].update(clone=clone, worktree=tree, ref=label, finale=bool(whole))
+        st, brief = cave.build(number, repo, tree, below)
+        st['pr'].update(clone=clone, worktree=tree, ref=label)
         import chests
         chests.bring_commits(st)
         os.makedirs(folder(sid), exist_ok=True)

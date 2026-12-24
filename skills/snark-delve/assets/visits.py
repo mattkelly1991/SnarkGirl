@@ -201,7 +201,7 @@ def again(sid, old):
     try:
         delve.run('git', 'checkout', '--detach', delve.ref_name(label), cwd=tree)
         st, brief = cave.build(pr['number'], pr['repo'], tree)
-        st['pr'].update(clone=clone, worktree=tree, ref=label, finale=False)
+        st['pr'].update(clone=clone, worktree=tree, ref=label)
         fill(st, old, got['threads'])
         chests.bring_commits(st)
     except BaseException:

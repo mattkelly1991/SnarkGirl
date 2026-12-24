@@ -45,10 +45,10 @@ async function load(){ try{ L=await (await fetch('/sessions',{cache:'no-store'})
   catch(e){ err.textContent='The table server is closed. Ask SnarkGirl to resume a delve.'; return; }
   try{ const C=await (await fetch('/campaigns',{cache:'no-store'})).json(), ic={done:'✅',skipped:'⏭️',open:'⚔️',ahead:'🌑'};
     camps.innerHTML=C.map(c=>{ const now=c.parts.find(p=>p.now);
-      return `<div class="camp"><div class="d" style="all:unset;display:flex;gap:16px;align-items:center"><div class="b"><b>Campaign: ${n(c.parts.length-1,'PR','PRs')} in ${esc(c.repo)}</b>
+      return `<div class="camp"><div class="d" style="all:unset;display:flex;gap:16px;align-items:center"><div class="b"><b>Campaign: ${n(c.parts.filter(p=>!p.finale).length,'PR','PRs')} in ${esc(c.repo)}</b>
         <div class="m">${c.over?'finished':`${c.parts.filter(p=>p.state==='done').length} of ${c.parts.length} parts done`}</div></div>
-        <div class="a">${now?(now.link?`<a class="go" href="${esc(now.link)}">Go on</a>`:`<button class="go" onclick="onward(this,'${esc(c.id)}')">Open ${now.finale?'the finale':'#'+now.number}</button>`):''}</div></div>
-      <ol>${c.parts.map(p=>`<li class="${p.now?'now':''}"><span>${p.finale&&p.state==='ahead'?'🐲':ic[p.state]}</span><span class="t">${p.link?`<a href="${esc(p.link)}">`:''}${p.finale?'The finale: the whole stack at once':`#${p.number} ${esc(p.title)}`}${p.link?'</a>':''}</span>
+        <div class="a">${now?(now.link?`<a class="go" href="${esc(now.link)}">Go on</a>`:`<button class="go" onclick="onward(this,'${esc(c.id)}')">Open #${now.number}</button>`):''}</div></div>
+      <ol>${c.parts.map(p=>`<li class="${p.now?'now':''}"><span>${ic[p.state]}</span><span class="t">${p.link?`<a href="${esc(p.link)}">`:''}${p.finale?'The finale: the whole stack at once':`#${p.number} ${esc(p.title)}`}${p.link?'</a>':''}</span>
         <span class="m" style="margin:0">${p.state==='done'?`${p.slain} slain`:p.state==='skipped'?'skipped':''}${p.url?` · <a href="${esc(p.url)}" target="_blank" rel="noopener">review</a>`:''}</span></li>`).join('')}</ol></div>`; }).join(''); }catch(e){}
   list.innerHTML=L.map((s,i)=>{ const done=s.status==='finished', e=s.ending||{};
     return `<div class="d ${esc(s.status)}"><div class="b"><a class="n" href="/d/${esc(s.id)}/">#${s.pr.number} ${esc(s.pr.title)}</a>

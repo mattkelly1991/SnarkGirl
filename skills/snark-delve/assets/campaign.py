@@ -3,8 +3,10 @@
 Every PR in the stack is a chapter, bottom to top, and every chapter is an
 ordinary delve with its own board, worktree and review. This file only knows
 the order, and what one chapter hands to the next: the party and how hurt they
-are, the pack, and what was already found. After the last PR comes the finale:
-the whole stack as one diff, for bugs no single PR shows.
+are, the pack, and what was already found.
+
+Campaigns used to end with a finale, the whole stack as one diff. Its review had
+no PR to belong to, so there are no new ones. One that was played is still shown.
 
 A campaign is <home>/campaigns/<id>.json. What a chapter left behind is copied
 into it when that chapter is finished, so removing the delve loses nothing.
@@ -81,8 +83,9 @@ def ids():
 
 
 def parts(c):
-    """The chapters, then the finale."""
-    return c['chapters'] + [c['finale']]
+    """The chapters, and the finale if this is an older campaign that got as far as playing one."""
+    f = c.get('finale')
+    return c['chapters'] + ([f] if f and (f.get('done') or f['sid'] in delve.ids()) else [])
 
 
 def find(ref=None):
@@ -121,8 +124,7 @@ def start(number, clone, lo=None, hi=None):
         if p['number'] in taken:
             raise B.Refused('#%d is already in the campaign %s.' % (p['number'], taken[p['number']]))
     c = {'id': session(repo, prs[0]['number']), 'repo': repo, 'clone': clone, 'at': time.time(), 'base': prs[0]['baseRefName'],
-         'chapters': [{'number': p['number'], 'title': p['title'], 'sid': session(repo, p['number'])} for p in prs],
-         'finale': {'number': prs[-1]['number'], 'title': 'The whole stack', 'sid': session(repo, '%d-stack' % prs[-1]['number'])}}
+         'chapters': [{'number': p['number'], 'title': p['title'], 'sid': session(repo, p['number'])} for p in prs]}
     for p in c['chapters']:
         if p['sid'] in delve.ids():
             st = B.load(delve.board_path(p['sid']))
@@ -191,23 +193,22 @@ def context(c, part):
     n = next(i for i, p in enumerate(parts(c)) if p is part)
     before = [p for p in parts(c)[:n] if p.get('done')]
     later = {}
-    if n < len(c['chapters']):
-        for a, b in zip(c['chapters'][n:], c['chapters'][n + 1:]):
-            for f in delve.run('git', 'diff', '--name-only', '%s...%s' % (STACK % a['number'], STACK % b['number']), cwd=c['clone']).split('\n'):
-                if f:
-                    later.setdefault(f, []).append(b['number'])
+    for a, b in zip(c['chapters'][n:], c['chapters'][n + 1:]):
+        for f in delve.run('git', 'diff', '--name-only', '%s...%s' % (STACK % a['number'], STACK % b['number']), cwd=c['clone']).split('\n'):
+            if f:
+                later.setdefault(f, []).append(b['number'])
     return {'id': c['id'], 'n': n + 1, 'of': len(parts(c)), 'known': known(c, part), 'later': later,
             'carry': {k: before[-1]['done'][k] for k in ('party', 'items')} if before else None}
 
 
 def briefing(ctx, c, part):
-    L = ['', '=== THE CAMPAIGN: %s ===' % ('the finale' if part is c['finale'] else 'chapter %d of %d' % (ctx['n'], len(c['chapters'])))]
+    L = ['', '=== THE CAMPAIGN: chapter %d of %d ===' % (ctx['n'], len(c['chapters']))]
     for i, p in enumerate(parts(c), 1):
         L.append('  %s %s' % ('>' if p is part else ' ', '%d. #%d %s%s' % (i, p['number'], p['title'],
                  ' (done)' if p.get('done') else ' (skipped)' if p.get('skipped') else '')))
-    if part is c['finale']:
-        L.append('This is every PR in the stack as one diff. Look only for what no single PR shows: two chapters that disagree, '
-                 'something added in one and dropped in another, an order that breaks when they merge one at a time.')
+    if ctx['n'] > 1:
+        L.append('Look at how it fits with the PRs below it too: does it contradict one, or drop something one of them added? '
+                 'That belongs in this review, because this is the PR that does it.')
     if ctx['known']:
         L.append(KNOWN)
         L += ['  ' + line(f) for f in ctx['known']]
@@ -233,7 +234,7 @@ def go_on(c, skip=False):
             save(c)
             part = current(c)
         if not part:
-            raise B.Refused('This campaign is finished.')
+            raise B.Refused('This campaign is finished. The summary: %s' % write_up(c))
         have = part['sid'] in delve.ids()
         if have and B.load(delve.board_path(part['sid'])).get('campaign'):
             return part['sid'], None
@@ -241,9 +242,7 @@ def go_on(c, skip=False):
         ctx, brief = context(c, part), None
         if not have:
             i = ctx['n'] - 1
-            whole = part is c['finale']
-            below = None if whole or not i else STACK % c['chapters'][i - 1]['number']
-            sid, brief = delve.new(part['number'], c['clone'], below=below, whole=c if whole else None)
+            sid, brief = delve.new(part['number'], c['clone'], below=STACK % c['chapters'][i - 1]['number'] if i else None)
             assert sid == part['sid'], (sid, part['sid'])
         more = briefing(ctx, c, part)
         with open(os.path.join(delve.folder(part['sid']), 'terrain.txt'), 'a', encoding='utf-8') as fh:
@@ -260,7 +259,7 @@ def trail(c):
     out = []
     for p in parts(c):
         d = p.get('done') or {}
-        out.append({'number': p['number'], 'title': p['title'], 'finale': p is c['finale'], 'now': p is now,
+        out.append({'number': p['number'], 'title': p['title'], 'finale': p is c.get('finale'), 'now': p is now,
                     'state': 'done' if d else 'skipped' if p.get('skipped') else 'open' if p['sid'] in here else 'ahead',
                     'link': '/d/%s/' % p['sid'] if p['sid'] in here else None, 'url': d.get('url'),
                     'slain': sum(1 for f in d.get('found', []) if f['st'] == 'slain')})
@@ -285,7 +284,7 @@ def report(c):
          ' > '.join('#%d' % p['number'] for p in c['chapters']) + ' in ' + c['repo'], '']
     for p in parts(c):
         d = p.get('done')
-        L += ['## %s' % ('The whole stack together' if p is c['finale'] else '#%d %s' % (p['number'], prose(p['title']))), '']
+        L += ['## %s' % ('The whole stack together' if p is c.get('finale') else '#%d %s' % (p['number'], prose(p['title']))), '']
         if not d:
             L += ['Skipped.' if p.get('skipped') else 'Not played yet.', '']
             continue

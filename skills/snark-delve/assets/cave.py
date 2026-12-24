@@ -101,11 +101,10 @@ def runs(worktree):
     return out
 
 
-def build(pr, repo, worktree, below=None, whole=None):
+def build(pr, repo, worktree, below=None):
     """The starting board for a PR, and the terrain briefing for the DM.
 
-    below: the ref this PR is stacked on, for its history. whole: a campaign, to
-    take every PR in it as one diff; `pr` is then the top one.
+    below: the ref this PR is stacked on, for its history.
     """
     R = ['--repo', repo]
     meta = json.loads(sh(['gh', 'pr', 'view', str(pr), *R, '--json',
@@ -118,17 +117,7 @@ def build(pr, repo, worktree, below=None, whole=None):
         raise B.Refused('The PR moved while it was being fetched (%s, now %s). Try again.'
                         % (head[:9] or 'nothing', meta['headRefOid'][:9]))
 
-    if whole:
-        subprocess.run(['git', 'fetch', 'origin', whole['base']], cwd=worktree, capture_output=True)
-        fork = sh(['git', 'merge-base', 'FETCH_HEAD', 'HEAD'], cwd=worktree).strip()
-        files, order = parse_diff(sh(['git', 'diff', '--no-ext-diff', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', fork, 'HEAD'],
-                                     cwd=worktree) if fork else '')
-        lines = [L['t'] for f in files.values() for L in f['lines']]
-        meta.update(title='The whole stack: %s' % ' > '.join('#%d' % p['number'] for p in whole['chapters']), baseRefName=whole['base'],
-                    additions=lines.count('add'), deletions=lines.count('del'), changedFiles=len(files),
-                    body='\n'.join('#%d %s' % (p['number'], p['title']) for p in whole['chapters']))
-    else:
-        files, order = parse_diff(sh(['gh', 'pr', 'diff', str(pr), *R]))
+    files, order = parse_diff(sh(['gh', 'pr', 'diff', str(pr), *R]))
     if not files:
         raise B.Refused('There is no diff to walk into. GitHub refuses very large ones.')
 
@@ -187,8 +176,7 @@ def build(pr, repo, worktree, below=None, whole=None):
     if threads is None:
         say('\nREVIEW THREADS: could not be read')
         return st, '\n'.join(brief)
-    if not whole:                          # the finale's own PR had its chapter already
-        chests.sync(st, threads)
+    chests.sync(st, threads)
     st['tavern']['threads'] = sum(1 for t in threads if not t['isResolved'])
     say('\nREVIEW THREADS: %d, %d of them unresolved. Unresolved ones are chests on the board; see `dm.py chest <id>`.' % (
         len(threads), st['tavern']['threads']))

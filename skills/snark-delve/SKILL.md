@@ -612,7 +612,7 @@ Learned by breaking. Do not relearn them.
 
 ## Campaigns
 
-A stack of PRs is one adventure. **Each PR is a chapter**, bottom to top, and each chapter is an ordinary delve with its own review. After the last one comes **the finale**: the whole stack as one diff.
+A stack of PRs is one adventure. **Each PR is a chapter**, bottom to top, and each chapter is an ordinary delve with its own review.
 
 ```bash
 python delve.py campaign 3280 --clone <their clone>   # finds the stack from any PR in it, and shows where you are
@@ -633,8 +633,8 @@ python delve.py next --skip                           # leave one out
   ```
 
   A finding that is fixed later goes in the review as one line under "Fixed later in this stack", and not as a comment on the code. Do this before the player finishes: Finish marks the ones nobody checked.
-- **The finale is only for what no single PR shows**: two chapters that disagree, something added in one and dropped in another, an order that breaks if they merge one at a time. Its review goes on the top PR, all in the body.
-- Every review is still posted by the player's own click, one PR at a time. When the finale is done, a summary of the whole campaign is saved next to the reviews.
+- **Two PRs that disagree is a finding of the later one.** From the second chapter on, have the party look at how it fits with what is below: does it contradict an earlier PR, drop something one added, or break if they merge one at a time? It goes in that chapter's review, on the PR that does it.
+- Every review is still posted by the player's own click, one PR at a time. When the last chapter is done, a summary of the whole campaign is saved next to the reviews.
 
 `python delve.py campaign 3280 --forget` drops the campaign and keeps its delves.
 
